@@ -1,51 +1,43 @@
-'use strict';
-/**
- * 立体几何题图识图 — Vercel Serverless 函数
- * POST /api/recognize  { image: "data:image/png;base64,..." }
- * 识图通过 OpenAI 兼容的视觉模型接口（默认智谱免费视觉模型），
- * 密钥只从环境变量 AI_API_KEY 读取，绝不写进代码或前端。
- */
+// 立体几何题图识图 — Cloudflare Pages Function
+// POST /api/recognize  { image: "data:image/png;base64,..." }
+// 识图通过 OpenAI 兼容的视觉模型接口（默认智谱免费视觉模型），
+// 密钥只从环境变量 AI_API_KEY 读取，绝不写进代码或前端。
+// Workers 运行时只有 Web API（无 Node Buffer/process），本文件全部用 Web API。
 
-// 允许较大的 base64 图片请求体（Vercel 平台本身对请求体有上限，
-// 超大图片请先压缩；前端已提示 8MB 以内）
-module.exports.config = {
-  api: { bodyParser: { sizeLimit: '12mb' } }
-};
-
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8MB（解码后）
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024; // 8MB（解码后估算）
 
 // ---------- 简单防滥用：按 IP 每日限额 ----------
-// 注意：Serverless 函数实例会回收/多开，内存计数不严格、重启清零，
-// 只能挡住最粗暴的刷量；正式推广时应换成数据库/Redis 计数。
+// 注意：Pages Functions 实例会回收/多开，内存计数不严格、重启清零，
+// 只能挡住最粗暴的刷量；正式推广时应换成 KV/D1 计数。
 const usage = new Map(); // ip -> { day: 'YYYY-MM-DD', count: n }
 function todayKey() {
   return new Date().toISOString().slice(0, 10);
 }
-function dailyLimit() {
-  return parseInt(process.env.DAILY_LIMIT || '20', 10);
+function dailyLimit(env) {
+  return parseInt((env && env.DAILY_LIMIT) || '20', 10);
 }
-function checkLimit(ip) {
+function checkLimit(env, ip) {
   const day = todayKey();
   const rec = usage.get(ip);
   if (!rec || rec.day !== day) {
     usage.set(ip, { day, count: 0 });
-    return { ok: true, remaining: dailyLimit() };
+    return { ok: true, remaining: dailyLimit(env) };
   }
-  if (rec.count >= dailyLimit()) return { ok: false, remaining: 0 };
-  return { ok: true, remaining: dailyLimit() - rec.count };
+  if (rec.count >= dailyLimit(env)) return { ok: false, remaining: 0 };
+  return { ok: true, remaining: dailyLimit(env) - rec.count };
 }
-function consumeLimit(ip) {
+function consumeLimit(env, ip) {
   const day = todayKey();
   const rec = usage.get(ip) || { day, count: 0 };
   if (rec.day !== day) { rec.day = day; rec.count = 0; }
   rec.count += 1;
   usage.set(ip, rec);
-  return Math.max(0, dailyLimit() - rec.count);
+  return Math.max(0, dailyLimit(env) - rec.count);
 }
-function clientIp(req) {
-  const fwd = req.headers && req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.length) return fwd.split(',')[0].trim();
-  return (req.socket && req.socket.remoteAddress) || 'unknown';
+function clientIp(request) {
+  return request.headers.get('cf-connecting-ip')
+    || (request.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+    || 'unknown';
 }
 
 // ---------- 识图提示词 ----------
@@ -131,10 +123,10 @@ function cleanModel(raw) {
 }
 
 // ---------- 调用视觉模型 ----------
-async function recognize(imageDataUrl) {
-  const apiKey = process.env.AI_API_KEY || '';
-  const baseUrl = (process.env.AI_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const model = process.env.AI_MODEL || 'glm-4.6v-flash';
+async function recognize(env, imageDataUrl) {
+  const apiKey = env.AI_API_KEY || '';
+  const baseUrl = (env.AI_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
+  const model = env.AI_MODEL || 'glm-4.6v-flash';
   const resp = await fetch(baseUrl + '/chat/completions', {
     method: 'POST',
     headers: {
@@ -174,96 +166,62 @@ async function recognize(imageDataUrl) {
   return cleaned;
 }
 
-// ---------- 请求体读取（兼容 Vercel 已解析 body 与原始流） ----------
-function readBody(req) {
-  if (req.body !== undefined && req.body !== null) {
-    if (typeof req.body === 'object') return Promise.resolve(req.body);
-    try { return Promise.resolve(JSON.parse(String(req.body))); }
-    catch (e) { return Promise.reject(new Error('请求格式不对')); }
-  }
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on('data', chunk => {
-      size += chunk.length;
-      if (size > 12 * 1024 * 1024) {
-        reject(new Error('图片太大了，请压缩到 8MB 以内再上传'));
-        if (req.destroy) req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-      catch (e) { reject(new Error('请求格式不对')); }
-    });
-    req.on('error', reject);
+function jsonResponse(status, obj) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' }
   });
 }
 
-function sendJson(res, status, obj) {
-  if (typeof res.status === 'function' && typeof res.json === 'function') {
-    return res.status(status).json(obj);
-  }
-  const body = JSON.stringify(obj);
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Content-Length': Buffer.byteLength(body)
-  });
-  res.end(body);
-}
-
-async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return sendJson(res, 405, { ok: false, message: 'Method Not Allowed' });
-  }
-  if (!process.env.AI_API_KEY) {
-    return sendJson(res, 503, {
+export async function onRequestPost(context) {
+  const { request, env } = context;
+  if (!env.AI_API_KEY) {
+    return jsonResponse(503, {
       ok: false,
       code: 'AI_NOT_CONFIGURED',
       message: '识图功能尚未配置：服务器还没有设置 AI_API_KEY。你仍可使用内置示例和手动修改坐标；站长配置好密钥后，上传题图识别即可使用。'
     });
   }
-  const ip = clientIp(req);
-  const limit = checkLimit(ip);
+  const ip = clientIp(request);
+  const limit = checkLimit(env, ip);
   if (!limit.ok) {
-    return sendJson(res, 429, {
+    return jsonResponse(429, {
       ok: false,
       code: 'DAILY_LIMIT',
-      message: '今天的免费识别次数已用完（每日 ' + dailyLimit() + ' 次），明天再来，或先用内置示例练习。'
+      message: '今天的免费识别次数已用完（每日 ' + dailyLimit(env) + ' 次），明天再来，或先用内置示例练习。'
     });
   }
 
   let payload;
   try {
-    payload = await readBody(req);
+    payload = await request.json();
   } catch (e) {
-    return sendJson(res, 400, { ok: false, message: e.message || '请求格式不对' });
+    return jsonResponse(400, { ok: false, message: '请求格式不对' });
   }
 
   const image = payload && payload.image;
   if (typeof image !== 'string' || !/^data:image\/(png|jpe?g|webp|gif);base64,/.test(image)) {
-    return sendJson(res, 400, { ok: false, message: '请上传 PNG / JPG / WebP / GIF 图片' });
+    return jsonResponse(400, { ok: false, message: '请上传 PNG / JPG / WebP / GIF 图片' });
   }
-  const approxBytes = Math.floor((image.length - image.indexOf(',') - 1) * 3 / 4);
+  // base64 长度估算解码后字节数（Web API，无需 Buffer/atob 全量解码）
+  const b64 = image.slice(image.indexOf(',') + 1);
+  const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+  const approxBytes = Math.floor(b64.length * 3 / 4) - padding;
   if (approxBytes > MAX_IMAGE_BYTES) {
-    return sendJson(res, 413, { ok: false, message: '图片太大了，请压缩到 8MB 以内再上传' });
+    return jsonResponse(413, { ok: false, message: '图片太大了，请压缩到 8MB 以内再上传' });
   }
 
   try {
-    const model = await recognize(image);
-    const remaining = consumeLimit(ip);
-    return sendJson(res, 200, { ok: true, model, remaining_today: remaining });
+    const model = await recognize(env, image);
+    const remaining = consumeLimit(env, ip);
+    return jsonResponse(200, { ok: true, model, remaining_today: remaining });
   } catch (e) {
-    return sendJson(res, e.userError ? 422 : 502, {
+    return jsonResponse(e.userError ? 422 : 502, {
       ok: false,
       message: e.message || '识别失败，请稍后再试'
     });
   }
 }
 
-module.exports = handler;
-module.exports.config = {
-  api: { bodyParser: { sizeLimit: '12mb' } }
-};
-module.exports._internals = { extractJson, cleanModel };
+// 仅供本地测试
+export const _internals = { extractJson, cleanModel };
