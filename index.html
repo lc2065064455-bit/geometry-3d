@@ -117,6 +117,12 @@
         <h2>3D 模型</h2>
         <div id="canvasWrap"><canvas id="view"></canvas></div>
         <p class="hint">拖动旋转 · 滚轮或双指缩放 · 手机上单指拖动即可</p>
+        <div class="toolbar" id="viewToolbar">
+          <button data-view="default" class="active">默认视角</button>
+          <button data-view="top">俯视</button>
+          <button data-view="front">正视</button>
+          <button data-view="side">侧视</button>
+        </div>
         <div class="toolbar" id="annoToolbar">
           <button data-mode="rotate" class="active">旋转</button>
           <button data-mode="addPoint">加点</button>
@@ -361,7 +367,22 @@ function midpointOf(a, b) {
 /* ============ 状态与渲染 ============ */
 let model = null;
 let annoPoints = [];
-let yaw = -0.7, pitch = 0.55, zoom = 1;
+// 默认课本斜俯视：yaw≈-30°（绕竖直 z 轴）、pitch≈24°（俯角），
+// 能同时看到顶面和两个侧面，底面不被压扁，顶点在上方。
+const DEFAULT_YAW = -0.52, DEFAULT_PITCH = 0.42;
+const VIEW_PRESETS = {
+  default: { yaw: DEFAULT_YAW, pitch: DEFAULT_PITCH },
+  top: { yaw: DEFAULT_YAW, pitch: 1.35 },
+  front: { yaw: 0, pitch: 0.05 },
+  side: { yaw: Math.PI / 2, pitch: 0.05 }
+};
+let yaw = DEFAULT_YAW, pitch = DEFAULT_PITCH, zoom = 1;
+function applyViewPreset(name) {
+  const v = VIEW_PRESETS[name] || VIEW_PRESETS.default;
+  yaw = v.yaw; pitch = v.pitch; zoom = 1;
+  document.querySelectorAll('#viewToolbar button').forEach(b =>
+    b.classList.toggle('active', b.dataset.view === name));
+}
 
 const canvas = document.getElementById('view');
 const ctx = canvas.getContext('2d');
@@ -502,6 +523,7 @@ function fmt(x) { return Number.isFinite(x) ? x.toFixed(3).replace(/\.?0+$/, '')
 
 function setModel(m) {
   model = JSON.parse(JSON.stringify(m));
+  applyViewPreset('default');
   clearAnnotations();
   document.getElementById('solidType').textContent = model.solid_type ? '· ' + model.solid_type : '';
   const known = model.known_conditions || [];
@@ -600,7 +622,10 @@ canvas.addEventListener('touchend', () => { pinchDist = 0; });
 
 document.getElementById('zoomIn').addEventListener('click', () => { zoom = Math.min(3.5, zoom * 1.2); draw(); });
 document.getElementById('zoomOut').addEventListener('click', () => { zoom = Math.max(0.35, zoom / 1.2); draw(); });
-document.getElementById('resetView').addEventListener('click', () => { yaw = -0.7; pitch = 0.55; zoom = 1; draw(); });
+document.getElementById('resetView').addEventListener('click', () => { applyViewPreset('default'); draw(); });
+document.querySelectorAll('#viewToolbar button').forEach(btn => {
+  btn.addEventListener('click', () => { applyViewPreset(btn.dataset.view); draw(); });
+});
 ['optLabels', 'optDashed', 'optAux', 'optFaces'].forEach(id =>
   document.getElementById(id).addEventListener('change', draw));
 window.addEventListener('resize', draw);
