@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: geometry-3d
+    runtime: node
+    plan: free
+    buildCommand: echo "no build needed"
+    startCommand: node server.js
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: DAILY_LIMIT
+        value: "20"
+      - key: AI_BASE_URL
+        value: "https://open.bigmodel.cn/api/paas/v4"
+      - key: AI_MODEL
+        value: "glm-4.6v-flash"
+      # 智谱免费视觉模型已预置，只需在 Render 后台手动添加 AI_API_KEY（Secret），不要写进这个文件

@@ -1,0 +1,1066 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>立体几何图转3D — 把题图变成能旋转的模型</title>
+<meta name="description" content="上传一张立体几何题图，生成可拖动旋转的3D模型，看清顶点、虚线、辅助线、棱长、体积与表面积。适合学生自学与老师讲解。">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #f6f8fb; --card: #ffffff; --ink: #1c2733; --muted: #5b6b7a;
+    --accent: #2563eb; --accent-dark: #1d4ed8; --orange: #ea580c;
+    --border: #dde5ee; --ok: #15803d; --warn-bg: #fff7ed; --warn-border: #fed7aa;
+  }
+  body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--ink); line-height: 1.6; }
+  header { background: linear-gradient(135deg, #1e3a8a, #2563eb); color: #fff; padding: 28px 16px 24px; text-align: center; }
+  header h1 { font-size: clamp(22px, 5vw, 34px); margin-bottom: 8px; }
+  header p { opacity: .92; font-size: clamp(13px, 3.4vw, 16px); max-width: 640px; margin: 0 auto; }
+  .steps { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; }
+  .steps span { background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35); padding: 4px 12px; border-radius: 999px; }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px 12px 40px; }
+  .grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+  .card h2 { font-size: 16px; margin-bottom: 10px; }
+  .card h2 .sub { font-size: 12px; color: var(--muted); font-weight: normal; }
+  #dropZone { border: 2px dashed #b6c6db; border-radius: 12px; padding: 22px 12px; text-align: center; color: var(--muted); cursor: pointer; transition: border-color .15s, background .15s; font-size: 14px; }
+  #dropZone:hover, #dropZone.drag { border-color: var(--accent); background: #eff6ff; color: var(--accent-dark); }
+  #preview { max-width: 100%; max-height: 260px; display: none; margin: 12px auto 0; border-radius: 8px; border: 1px solid var(--border); }
+  button { font: inherit; cursor: pointer; border: none; border-radius: 10px; padding: 10px 16px; background: var(--accent); color: #fff; font-size: 15px; }
+  button:hover { background: var(--accent-dark); }
+  button:disabled { background: #a8bdd6; cursor: not-allowed; }
+  button.ghost { background: #eef2f7; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; font-size: 13px; }
+  button.ghost:hover { background: #e2eaf3; }
+  #recognizeBtn { width: 100%; margin-top: 12px; font-size: 16px; padding: 12px; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .msg { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; }
+  .msg.warn { display: block; background: var(--warn-bg); border: 1px solid var(--warn-border); color: #9a3412; }
+  .msg.ok { display: block; background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ok); }
+  .msg.err { display: block; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+  #canvasWrap { position: relative; }
+  canvas { width: 100%; height: 440px; display: block; background: radial-gradient(circle at 50% 38%, #ffffff, #eaf0f8); border: 1px solid var(--border); border-radius: 12px; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  @media (max-width: 820px) { canvas { height: 340px; } }
+  .hint { font-size: 12.5px; color: var(--muted); margin-top: 8px; text-align: center; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 12px; font-size: 14px; }
+  .controls label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 22px; vertical-align: middle; margin-right: 5px; }
+  .legend .solid { border-top: 2.5px solid #334155; }
+  .legend .dashed { border-top: 2.5px dashed #64748b; }
+  .legend .aux { border-top: 2.5px solid var(--orange); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+  .stat { background: #f1f5fa; border-radius: 10px; padding: 10px 12px; text-align: center; }
+  .stat b { display: block; font-size: 19px; color: var(--accent-dark); }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .note { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: var(--muted); font-weight: 600; }
+  .tableScroll { overflow-x: auto; }
+  td input { width: 64px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 13px; }
+  ul.known { padding-left: 20px; font-size: 14px; }
+  ul.known li { margin: 3px 0; }
+  .empty { color: var(--muted); font-size: 13.5px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  .toolbar button { background: #eef2f7; color: var(--ink); border: 1px solid var(--border); padding: 8px 12px; font-size: 14px; border-radius: 999px; }
+  .toolbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  #annoHint { display: none; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 13.5px; }
+  .annoRow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .annoRow .grow { flex: 1 1 auto; min-width: 140px; overflow-wrap: anywhere; }
+  .annoRow button { padding: 4px 10px; font-size: 12.5px; }
+  .coordAdd { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; font-size: 13.5px; }
+  .coordAdd input { width: 62px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 13px; }
+  footer { text-align: center; color: var(--muted); font-size: 12.5px; padding: 0 16px 32px; max-width: 760px; margin: 0 auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>立体几何图转 3D</h1>
+  <p>把课本、试卷上的平面题图，变成一个能用手指拖动旋转的 3D 模型——哪条是侧棱、哪条线被遮住、辅助线连在哪里，转一转就看清了。</p>
+  <div class="steps"><span>① 上传题图</span><span>② AI 识别顶点与棱</span><span>③ 旋转模型看结构</span></div>
+</header>
+
+<main>
+  <div class="grid">
+    <div>
+      <section class="card">
+        <h2>上传立体几何题图</h2>
+        <div id="dropZone">点击选择图片，或把图片拖到这里<br>也可以直接粘贴（Ctrl+V）截图<br><small>支持 PNG / JPG / WebP，8MB 以内</small></div>
+        <input type="file" id="fileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+        <img id="preview" alt="题图预览">
+        <button id="recognizeBtn" disabled>识别生成 3D 模型</button>
+        <div id="msg" class="msg"></div>
+        <p class="note">识别由 AI 完成，比例和标注可能有误，生成后请对照原图核对；坐标不对可以在下方手动修正。图片只用于本次识别，不会保存。</p>
+      </section>
+
+      <section class="card">
+        <h2>没有图？先试内置示例</h2>
+        <div class="examples">
+          <button class="ghost" data-example="cube">正方体 ABCD-A1B1C1D1</button>
+          <button class="ghost" data-example="pyramid">四棱锥 P-ABCD</button>
+          <button class="ghost" data-example="prism">三棱柱 ABC-A1B1C1</button>
+          <button class="ghost" data-example="cone">圆锥（多边形近似）</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>已知条件 <span class="sub" id="solidType"></span></h2>
+        <div id="knownBox"><p class="empty">识别或选择示例后，这里会显示题干条件。</p></div>
+        <p class="note" id="modelNotes"></p>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2>3D 模型</h2>
+        <div id="canvasWrap"><canvas id="view"></canvas></div>
+        <p class="hint">拖动旋转 · 滚轮或双指缩放 · 手机上单指拖动即可</p>
+        <div class="toolbar" id="annoToolbar">
+          <button data-mode="rotate" class="active">旋转</button>
+          <button data-mode="addPoint">加点</button>
+          <button data-mode="addLine">加线</button>
+          <button data-mode="midpoint">取中点</button>
+          <button data-mode="angle">测角</button>
+          <button data-mode="planeAngle">面面角</button>
+          <button data-mode="linePlane">线面角</button>
+        </div>
+        <div id="annoHint"></div>
+        <div class="controls">
+          <label><input type="checkbox" id="optLabels" checked> 顶点标注</label>
+          <label><input type="checkbox" id="optDashed" checked> 虚线（被遮挡棱）</label>
+          <label><input type="checkbox" id="optAux" checked> 辅助线</label>
+          <label><input type="checkbox" id="optFaces" checked> 半透明面</label>
+          <button class="ghost" id="zoomIn">放大 +</button>
+          <button class="ghost" id="zoomOut">缩小 −</button>
+          <button class="ghost" id="resetView">重置视角</button>
+        </div>
+        <div class="legend">
+          <span><i class="solid"></i>实线棱</span>
+          <span><i class="dashed"></i>虚线：被遮挡的棱</span>
+          <span><i class="aux"></i>橙色：辅助线</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>标注与测量 <span class="sub">加点、加线、测角、面面角、线面角</span></h2>
+        <div class="coordAdd">
+          <span>按坐标加点：</span>
+          <label>x <input type="number" step="0.1" id="annoX" value="1"></label>
+          <label>y <input type="number" step="0.1" id="annoY" value="1"></label>
+          <label>z <input type="number" step="0.1" id="annoZ" value="1"></label>
+          <button class="ghost" id="annoAddCoord">添加点</button>
+          <label><input type="checkbox" id="annoDashed"> 新线段用虚线</label>
+          <button class="ghost" id="annoClear">清空标注</button>
+        </div>
+        <p class="note">用法：先在模型上方选工具，再依次点击模型顶点（会自动吸附）或已加的点。面面角先选第一个面的 3 个点、再选第二个面的 3 个点，共用棱的公共点可以重复选；结果取锐角 0°～90°，题目问二面角钝角时用 180° 减这个值。线面角先选直线上 2 个点、再选平面上 3 个点。</p>
+        <div id="annoList"><p class="empty">还没有标注。选「加点」点模型，或按坐标添加。</p></div>
+      </section>
+
+      <section class="card">
+        <h2>棱长、体积与表面积</h2>
+        <div class="stats">
+          <div class="stat"><b id="statVolume">—</b><span>体积（估算）</span></div>
+          <div class="stat"><b id="statArea">—</b><span>表面积（估算）</span></div>
+          <div class="stat"><b id="statVerts">—</b><span>顶点数</span></div>
+          <div class="stat"><b id="statEdges">—</b><span>棱 / 线段数</span></div>
+        </div>
+        <p class="note">体积与表面积按当前顶点坐标计算（面三角化），是识别坐标下的估算值；请结合题干真实边长核对，不要直接当作答题结果。</p>
+        <div class="tableScroll" style="margin-top:10px">
+          <table>
+            <thead><tr><th>线段</th><th>类型</th><th>长度（坐标单位）</th></tr></thead>
+            <tbody id="edgeTable"><tr><td colspan="3" class="empty">暂无模型</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>顶点坐标 <span class="sub">识别比例不对时，改完点「按新坐标重绘」</span></h2>
+        <div class="tableScroll">
+          <table>
+            <thead><tr><th>顶点</th><th>x</th><th>y</th><th>z（竖直）</th></tr></thead>
+            <tbody id="coordTable"><tr><td colspan="4" class="empty">暂无模型</td></tr></tbody>
+          </table>
+        </div>
+        <button class="ghost" id="applyCoords" style="margin-top:12px">按新坐标重绘</button>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer>
+  适合高中立体几何自学、错题复盘和老师课堂讲解。AI 识别不能保证百分之百准确，重要结论请以题干和课本为准。
+</footer>
+
+<script>
+'use strict';
+/* ============ 内置示例 ============ */
+function coneExample() {
+  const vertices = [
+    { label: 'P', x: 0, y: 0, z: 2.4 },
+    { label: 'O', x: 0, y: 0, z: 0 }
+  ];
+  const N = 24, R = 1.4, base = [];
+  const cardinals = { 0: 'A', 6: 'B', 12: 'C', 18: 'D' };
+  for (let i = 0; i < N; i++) {
+    const t = (i / N) * Math.PI * 2;
+    const label = cardinals[i] || ('_' + i);
+    vertices.push({ label, x: +(R * Math.cos(t)).toFixed(4), y: +(R * Math.sin(t)).toFixed(4), z: 0 });
+    base.push(label);
+  }
+  const edges = [
+    { a: 'P', b: 'A', type: 'solid' }, { a: 'P', b: 'B', type: 'solid' },
+    { a: 'P', b: 'C', type: 'dashed' }, { a: 'P', b: 'D', type: 'solid' },
+    { a: 'P', b: 'O', type: 'aux' }, { a: 'O', b: 'A', type: 'aux' }
+  ];
+  const faces = [base.slice()];
+  for (let i = 0; i < N; i++) faces.push(['P', base[i], base[(i + 1) % N]]);
+  return {
+    solid_type: '圆锥',
+    vertices, edges, faces,
+    known_conditions: ['底面圆心为 O，顶点为 P', 'PO 垂直底面（高）', 'OA 为底面半径（示例坐标 r=1.4，h=2.4）'],
+    notes: '曲面用 24 边形近似底面渲染，体积/表面积为近似值；精确计算请用公式 V=⅓πr²h。'
+  };
+}
+
+const EXAMPLES = {
+  cube: {
+    solid_type: '正方体',
+    vertices: [
+      { label: 'A', x: 0, y: 2, z: 0 }, { label: 'B', x: 2, y: 2, z: 0 },
+      { label: 'C', x: 2, y: 0, z: 0 }, { label: 'D', x: 0, y: 0, z: 0 },
+      { label: 'A1', x: 0, y: 2, z: 2 }, { label: 'B1', x: 2, y: 2, z: 2 },
+      { label: 'C1', x: 2, y: 0, z: 2 }, { label: 'D1', x: 0, y: 0, z: 2 }
+    ],
+    edges: [
+      ['A','B'],['B','C'],['A','A1'],['B','B1'],['C','C1'],['D','D1'],
+      ['A1','B1'],['B1','C1'],['C1','D1'],['D1','A1']
+    ].map(([a, b]) => ({ a, b, type: 'solid' })).concat([
+      { a: 'C', b: 'D', type: 'dashed' }, { a: 'D', b: 'A', type: 'dashed' },
+      { a: 'A', b: 'C', type: 'aux' }
+    ]),
+    faces: [
+      ['A','B','C','D'], ['A1','B1','C1','D1'], ['A','B','B1','A1'],
+      ['B','C','C1','B1'], ['C','D','D1','C1'], ['D','A','A1','D1']
+    ],
+    known_conditions: ['正方体 ABCD-A1B1C1D1', '示例棱长为 2（坐标单位）', 'AC 为底面对角线（橙色辅助线）'],
+    notes: '虚线 CD、DA 为被遮挡的底面棱。'
+  },
+  pyramid: {
+    solid_type: '四棱锥',
+    vertices: [
+      { label: 'A', x: 0, y: 0, z: 0 }, { label: 'B', x: 2, y: 0, z: 0 },
+      { label: 'C', x: 2, y: 2, z: 0 }, { label: 'D', x: 0, y: 2, z: 0 },
+      { label: 'P', x: 0, y: 0, z: 2 }, { label: 'E', x: 0, y: 1, z: 1 }
+    ],
+    edges: [
+      { a: 'A', b: 'B', type: 'solid' }, { a: 'B', b: 'C', type: 'solid' },
+      { a: 'P', b: 'A', type: 'solid' }, { a: 'P', b: 'B', type: 'solid' },
+      { a: 'P', b: 'C', type: 'solid' }, { a: 'P', b: 'D', type: 'solid' },
+      { a: 'C', b: 'D', type: 'dashed' }, { a: 'D', b: 'A', type: 'dashed' },
+      { a: 'A', b: 'C', type: 'aux' }, { a: 'E', b: 'B', type: 'aux' }
+    ],
+    faces: [['A','B','C','D'], ['P','A','B'], ['P','B','C'], ['P','C','D'], ['P','D','A']],
+    known_conditions: ['四棱锥 P-ABCD，底面 ABCD 为正方形', 'PA 垂直底面 ABCD', 'E 为 PD 的中点', '示例坐标：底面边长 2，PA=2'],
+    notes: '橙色 AC、EB 为辅助线；虚线 CD、DA 为被遮挡的底面棱。'
+  },
+  prism: {
+    solid_type: '三棱柱',
+    vertices: [
+      { label: 'A', x: 0, y: 0, z: 0 }, { label: 'B', x: 2, y: 0, z: 0 },
+      { label: 'C', x: 0.6, y: 1.6, z: 0 },
+      { label: 'A1', x: 0, y: 0, z: 2 }, { label: 'B1', x: 2, y: 0, z: 2 },
+      { label: 'C1', x: 0.6, y: 1.6, z: 2 }
+    ],
+    edges: [
+      ['A','B'],['B','C'],['A','A1'],['B','B1'],['C','C1'],
+      ['A1','B1'],['B1','C1'],['C1','A1']
+    ].map(([a, b]) => ({ a, b, type: 'solid' })).concat([
+      { a: 'C', b: 'A', type: 'dashed' }, { a: 'A', b: 'B1', type: 'aux' }
+    ]),
+    faces: [['A','B','C'], ['A1','B1','C1'], ['A','B','B1','A1'], ['B','C','C1','B1'], ['C','A','A1','C1']],
+    known_conditions: ['三棱柱 ABC-A1B1C1', '侧棱 AA1、BB1、CC1 垂直底面（直三棱柱，示例高为 2）'],
+    notes: '虚线 CA 为被遮挡的底面边；橙色 AB1 为侧面对角辅助线。'
+  },
+  cone: coneExample()
+};
+
+/* ============ 几何计算（纯函数，便于测试） ============ */
+function dist(p, q) {
+  return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+}
+function sub(p, q) { return { x: p.x - q.x, y: p.y - q.y, z: p.z - q.z }; }
+function cross(u, v) {
+  return { x: u.y * v.z - u.z * v.y, y: u.z * v.x - u.x * v.z, z: u.x * v.y - u.y * v.x };
+}
+function dot(u, v) { return u.x * v.x + u.y * v.y + u.z * v.z; }
+
+/** 按面三角化计算多面体体积与表面积；面朝向自动校正到背离质心（凸多面体可靠）。 */
+function computeVolumeArea(model) {
+  const map = {};
+  model.vertices.forEach(v => { map[v.label] = v; });
+  const c = { x: 0, y: 0, z: 0 };
+  model.vertices.forEach(v => { c.x += v.x; c.y += v.y; c.z += v.z; });
+  const n = model.vertices.length || 1;
+  c.x /= n; c.y /= n; c.z /= n;
+
+  let volume6 = 0, area = 0;
+  for (const face of model.faces || []) {
+    const pts = face.map(l => map[l]).filter(Boolean);
+    if (pts.length < 3) continue;
+    // 判断面朝向：法向量应背离质心
+    const normal = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]));
+    const fc = { x: 0, y: 0, z: 0 };
+    pts.forEach(p => { fc.x += p.x; fc.y += p.y; fc.z += p.z; });
+    fc.x /= pts.length; fc.y /= pts.length; fc.z /= pts.length;
+    const ordered = dot(normal, sub(fc, c)) < 0 ? pts.slice().reverse() : pts;
+    for (let i = 1; i + 1 < ordered.length; i++) {
+      const a = ordered[0], b = ordered[i], d = ordered[i + 1];
+      volume6 += dot(a, cross(b, d));
+      const cr = cross(sub(b, a), sub(d, a));
+      area += 0.5 * Math.hypot(cr.x, cr.y, cr.z);
+    }
+  }
+  return { volume: Math.abs(volume6) / 6, area };
+}
+
+/** 三点夹角（度），b 为顶点；退化返回 null。 */
+function angleDegrees(a, b, c) {
+  const u = sub(a, b), v = sub(c, b);
+  const lu = Math.hypot(u.x, u.y, u.z), lv = Math.hypot(v.x, v.y, v.z);
+  if (lu < 1e-9 || lv < 1e-9) return null;
+  const cos = Math.max(-1, Math.min(1, dot(u, v) / (lu * lv)));
+  return Math.acos(cos) * 180 / Math.PI;
+}
+function planeNormal(a, b, c) {
+  const n = cross(sub(b, a), sub(c, a));
+  const len = Math.hypot(n.x, n.y, n.z);
+  return len < 1e-9 ? null : { x: n.x / len, y: n.y / len, z: n.z / len };
+}
+/** 两平面夹角（度，锐角 0~90）；三点共线返回 null。 */
+function planeAngleDegrees(a, b, c, d, e, f) {
+  const n1 = planeNormal(a, b, c), n2 = planeNormal(d, e, f);
+  if (!n1 || !n2) return null;
+  const cos = Math.min(1, Math.abs(dot(n1, n2)));
+  return Math.acos(cos) * 180 / Math.PI;
+}
+/** 直线与平面夹角（度，0~90）；退化返回 null。 */
+function linePlaneAngleDegrees(p, q, a, b, c) {
+  const n = planeNormal(a, b, c);
+  const u = sub(q, p);
+  const lu = Math.hypot(u.x, u.y, u.z);
+  if (!n || lu < 1e-9) return null;
+  const sin = Math.min(1, Math.abs(dot(u, n)) / lu);
+  return Math.asin(sin) * 180 / Math.PI;
+}
+function midpointOf(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 };
+}
+
+/* ============ 状态与渲染 ============ */
+let model = null;
+let annoPoints = [];
+let yaw = -0.7, pitch = 0.55, zoom = 1;
+
+const canvas = document.getElementById('view');
+const ctx = canvas.getContext('2d');
+
+function computeView() {
+  if (!model) return null;
+  const c = { x: 0, y: 0, z: 0 };
+  model.vertices.forEach(v => { c.x += v.x; c.y += v.y; c.z += v.z; });
+  const n = model.vertices.length || 1;
+  c.x /= n; c.y /= n; c.z /= n;
+  let radius = 0.001;
+  model.vertices.forEach(v => { radius = Math.max(radius, dist(v, c)); });
+  annoPoints.forEach(pt => { const q = pointCoords(pt); if (q) radius = Math.max(radius, dist(q, c)); });
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  const scale = (Math.min(w, h) * 0.36 / radius) * zoom;
+  return { c, scale, w, h };
+}
+function projectPoint(v, view) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x = v.x - view.c.x, y = v.y - view.c.y, z = v.z - view.c.z;
+  const x1 = x * cy - y * sy;
+  const y1 = x * sy + y * cy;
+  const y2 = y1 * cp - z * sp;
+  const z2 = y1 * sp + z * cp;
+  return { sx: view.w / 2 + x1 * view.scale, sy: view.h / 2 - z2 * view.scale, depth: y2 };
+}
+function projectAll() {
+  const map = {};
+  const view = computeView();
+  if (!view) return map;
+  for (const v of model.vertices) map[v.label] = projectPoint(v, view);
+  return map;
+}
+/** 屏幕坐标反投影到模型底面（z = 最小顶点 z）平面，用于点空白处加点。 */
+function unprojectToBase(sx, sy) {
+  const view = computeView();
+  if (!view) return null;
+  const cy = Math.cos(yaw), syaw = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x1 = (sx - view.w / 2) / view.scale;
+  const z2 = -(sy - view.h / 2) / view.scale;
+  const minZ = Math.min.apply(null, model.vertices.map(v => v.z));
+  const zRel = minZ - view.c.z;
+  const y2 = Math.abs(sp) > 0.05 ? (z2 * cp - zRel) / sp : 0;
+  const y1 = y2 * cp + z2 * sp;
+  return {
+    x: +(view.c.x + x1 * cy + y1 * syaw).toFixed(3),
+    y: +(view.c.y - x1 * syaw + y1 * cy).toFixed(3),
+    z: +minZ.toFixed(3)
+  };
+}
+
+const FACE_COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#ec4899', '#14b8a6', '#f97316', '#6366f1'];
+
+function draw() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+    canvas.width = w * dpr; canvas.height = h * dpr;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!model) {
+    ctx.fillStyle = '#5b6b7a';
+    ctx.font = '15px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('上传题图识别，或点一个内置示例', w / 2, h / 2);
+    return;
+  }
+  const pts = projectAll();
+  const showFaces = document.getElementById('optFaces').checked;
+  const showDashed = document.getElementById('optDashed').checked;
+  const showAux = document.getElementById('optAux').checked;
+  const showLabels = document.getElementById('optLabels').checked;
+
+  if (showFaces) {
+    const faces = (model.faces || []).map((face, i) => {
+      const ps = face.map(l => pts[l]).filter(Boolean);
+      const depth = ps.reduce((s, p) => s + p.depth, 0) / (ps.length || 1);
+      return { ps, depth, color: FACE_COLORS[i % FACE_COLORS.length] };
+    }).filter(f => f.ps.length >= 3).sort((a, b) => a.depth - b.depth);
+    for (const f of faces) {
+      ctx.beginPath();
+      f.ps.forEach((p, i) => i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy));
+      ctx.closePath();
+      ctx.globalAlpha = 0.20;
+      ctx.fillStyle = f.color;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  const edges = (model.edges || []).slice().sort((e1, e2) => {
+    const d1 = ((pts[e1.a] || {}).depth || 0) + ((pts[e1.b] || {}).depth || 0);
+    const d2 = ((pts[e2.a] || {}).depth || 0) + ((pts[e2.b] || {}).depth || 0);
+    return d1 - d2;
+  });
+  for (const e of edges) {
+    if (e.type === 'dashed' && !showDashed) continue;
+    if (e.type === 'aux' && !showAux) continue;
+    const a = pts[e.a], b = pts[e.b];
+    if (!a || !b) continue;
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    if (e.type === 'aux') { ctx.strokeStyle = '#ea580c'; ctx.lineWidth = 2.4; ctx.setLineDash([]); }
+    else if (e.type === 'dashed') { ctx.strokeStyle = '#64748b'; ctx.lineWidth = 1.8; ctx.setLineDash([6, 5]); }
+    else { ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 2.4; ctx.setLineDash([]); }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  drawAnnotations(pts);
+  for (const v of model.vertices) {
+    if (v.label.startsWith('_')) continue;
+    const p = pts[v.label];
+    if (!p) continue;
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fill();
+    if (showLabels) {
+      ctx.font = 'bold 15px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeText(v.label, p.sx + 7, p.sy - 7);
+      ctx.fillStyle = '#1c2733';
+      ctx.fillText(v.label, p.sx + 7, p.sy - 7);
+    }
+  }
+}
+
+/* ============ 面板更新 ============ */
+const TYPE_NAME = { solid: '实线棱', dashed: '虚线（遮挡）', aux: '辅助线' };
+function fmt(x) { return Number.isFinite(x) ? x.toFixed(3).replace(/\.?0+$/, '') : '—'; }
+
+function setModel(m) {
+  model = JSON.parse(JSON.stringify(m));
+  clearAnnotations();
+  document.getElementById('solidType').textContent = model.solid_type ? '· ' + model.solid_type : '';
+  const known = model.known_conditions || [];
+  document.getElementById('knownBox').innerHTML = known.length
+    ? '<ul class="known">' + known.map(s => '<li>' + escapeHtml(s) + '</li>').join('') + '</ul>'
+    : '<p class="empty">未识别到题干条件。</p>';
+  document.getElementById('modelNotes').textContent = model.notes || '';
+  refreshPanels();
+  draw();
+}
+
+function refreshPanels() {
+  const map = {};
+  model.vertices.forEach(v => { map[v.label] = v; });
+  const { volume, area } = computeVolumeArea(model);
+  document.getElementById('statVolume').textContent = fmt(volume);
+  document.getElementById('statArea').textContent = fmt(area);
+  document.getElementById('statVerts').textContent = model.vertices.filter(v => !v.label.startsWith('_')).length;
+  document.getElementById('statEdges').textContent = (model.edges || []).length;
+
+  document.getElementById('edgeTable').innerHTML = (model.edges || []).map(e => {
+    const a = map[e.a], b = map[e.b];
+    const len = a && b ? fmt(dist(a, b)) : '—';
+    return '<tr><td>' + escapeHtml(e.a) + escapeHtml(e.b) + '</td><td>' +
+      (TYPE_NAME[e.type] || e.type) + '</td><td>' + len + '</td></tr>';
+  }).join('') || '<tr><td colspan="3" class="empty">无棱数据</td></tr>';
+
+  document.getElementById('coordTable').innerHTML = model.vertices
+    .filter(v => !v.label.startsWith('_'))
+    .map(v =>
+      '<tr><td><b>' + escapeHtml(v.label) + '</b></td>' +
+      ['x', 'y', 'z'].map(axis =>
+        '<td><input type="number" step="0.1" data-label="' + escapeHtml(v.label) +
+        '" data-axis="' + axis + '" value="' + v[axis] + '"></td>').join('') +
+      '</tr>').join('');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+document.getElementById('applyCoords').addEventListener('click', () => {
+  if (!model) return;
+  document.querySelectorAll('#coordTable input').forEach(input => {
+    const v = model.vertices.find(v => v.label === input.dataset.label);
+    const val = parseFloat(input.value);
+    if (v && Number.isFinite(val)) v[input.dataset.axis] = val;
+  });
+  refreshPanels();
+  renderAnnoList();
+  draw();
+  showMsg('ok', '已按新坐标重绘，棱长、体积和表面积已更新。');
+});
+
+/* ============ 交互：旋转 / 缩放 ============ */
+let dragging = false, lastX = 0, lastY = 0, pinchDist = 0, downX = 0, downY = 0;
+canvas.addEventListener('pointerdown', e => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yaw += (e.clientX - lastX) * 0.01;
+  pitch += (e.clientY - lastY) * 0.01;
+  pitch = Math.max(-1.45, Math.min(1.45, pitch));
+  lastX = e.clientX; lastY = e.clientY;
+  draw();
+});
+canvas.addEventListener('pointerup', e => {
+  dragging = false;
+  if (annoMode !== 'rotate' && Math.hypot(e.clientX - downX, e.clientY - downY) < 6) {
+    const rect = canvas.getBoundingClientRect();
+    handleAnnoClick(e.clientX - rect.left, e.clientY - rect.top);
+  }
+});
+canvas.addEventListener('pointercancel', () => { dragging = false; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoom = Math.max(0.35, Math.min(3.5, zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+  draw();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    const d = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY);
+    if (pinchDist > 0) {
+      zoom = Math.max(0.35, Math.min(3.5, zoom * (d / pinchDist)));
+      draw();
+    }
+    pinchDist = d;
+  }
+}, { passive: false });
+canvas.addEventListener('touchend', () => { pinchDist = 0; });
+
+document.getElementById('zoomIn').addEventListener('click', () => { zoom = Math.min(3.5, zoom * 1.2); draw(); });
+document.getElementById('zoomOut').addEventListener('click', () => { zoom = Math.max(0.35, zoom / 1.2); draw(); });
+document.getElementById('resetView').addEventListener('click', () => { yaw = -0.7; pitch = 0.55; zoom = 1; draw(); });
+['optLabels', 'optDashed', 'optAux', 'optFaces'].forEach(id =>
+  document.getElementById(id).addEventListener('change', draw));
+window.addEventListener('resize', draw);
+
+document.querySelectorAll('[data-example]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    setModel(EXAMPLES[btn.dataset.example]);
+    showMsg('ok', '已载入示例：' + EXAMPLES[btn.dataset.example].solid_type + '，拖动模型试试旋转。');
+  });
+});
+
+/* ============ 上传与识别 ============ */
+let imageDataUrl = null;
+const dropZone = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+const preview = document.getElementById('preview');
+const recognizeBtn = document.getElementById('recognizeBtn');
+
+function showMsg(kind, text) {
+  const el = document.getElementById('msg');
+  el.className = 'msg ' + kind;
+  el.textContent = text;
+}
+
+function handleFile(file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+    showMsg('err', '请选择 PNG / JPG / WebP / GIF 图片。');
+    return;
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    showMsg('err', '图片超过 8MB，请压缩或截图后再上传。');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    imageDataUrl = reader.result;
+    preview.src = imageDataUrl;
+    preview.style.display = 'block';
+    recognizeBtn.disabled = false;
+    showMsg('ok', '图片已就绪，点「识别生成 3D 模型」。');
+  };
+  reader.readAsDataURL(file);
+}
+
+dropZone.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => handleFile(fileInput.files[0]));
+['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, e => {
+  e.preventDefault(); dropZone.classList.add('drag');
+}));
+['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, e => {
+  e.preventDefault(); dropZone.classList.remove('drag');
+}));
+dropZone.addEventListener('drop', e => handleFile(e.dataTransfer.files[0]));
+window.addEventListener('paste', e => {
+  const item = Array.from(e.clipboardData.items || []).find(i => i.type.startsWith('image/'));
+  if (item) handleFile(item.getAsFile());
+});
+
+recognizeBtn.addEventListener('click', async () => {
+  if (!imageDataUrl) return;
+  recognizeBtn.disabled = true;
+  recognizeBtn.textContent = '识别中，请稍等…';
+  try {
+    const resp = await fetch('/api/recognize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: imageDataUrl })
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      showMsg(data.code === 'AI_NOT_CONFIGURED' ? 'warn' : 'err',
+        data.message || '识别失败，请换一张更清晰的图重试。');
+      return;
+    }
+    setModel(data.model);
+    showMsg('ok', '识别完成：' + (data.model.solid_type || '立体图形') +
+      '。请对照原图核对顶点与虚线，今天还剩 ' + data.remaining_today + ' 次免费识别。');
+  } catch (e) {
+    showMsg('err', '网络请求失败，请检查连接后重试。');
+  } finally {
+    recognizeBtn.disabled = false;
+    recognizeBtn.textContent = '识别生成 3D 模型';
+  }
+});
+
+/* ============ 标注与测量 ============ */
+let annoMode = 'rotate';
+// annoPoints: {id,label,x,y,z,ref} ref 为模型顶点 label 时坐标跟随模型
+let annoLines = [];    // {id,a,b,dashed}
+let annoAngles = [];   // {id,a,b,c}
+let annoPlanes = [];   // {id,face1:[3],face2:[3]}
+let annoLinePlanes = []; // {id,line:[2],face:[3]}
+let annoPending = [];  // 当前工具已选点 id
+let annoSeq = 0;
+
+const ANNO_NEED = { addLine: 2, midpoint: 2, angle: 3, planeAngle: 6, linePlane: 5 };
+const ANNO_HINT = {
+  addPoint: '加点：点模型顶点吸附，或点底面空白处放点；也可以在下方按坐标添加。',
+  addLine: '加线：依次点两个点（顶点会自动吸附）。',
+  midpoint: '取中点：依次点两个点，生成它们的中点。',
+  angle: '测角：依次点边上一点、顶点、另一边上一点。',
+  planeAngle: '面面角：先点第一个面的 3 个点，再点第二个面的 3 个点（公共点可重复选）。',
+  linePlane: '线面角：先点直线上 2 个点，再点平面上 3 个点。'
+};
+
+function pointCoords(pt) {
+  if (!pt) return null;
+  if (pt.ref && model) {
+    const v = model.vertices.find(v => v.label === pt.ref);
+    if (v) return v;
+  }
+  return pt;
+}
+function annoById(id) { return annoPoints.find(p => p.id === id); }
+function nextAnnoLabel() {
+  const used = new Set();
+  if (model) model.vertices.forEach(v => used.add(v.label));
+  annoPoints.forEach(p => used.add(p.label));
+  const letters = 'PQRSTUVWXYZABCDEFGHIJKLMNO';
+  for (const ch of letters) if (!used.has(ch)) return ch;
+  let i = 1;
+  while (used.has('P' + i)) i++;
+  return 'P' + i;
+}
+function addAnnoPoint(coords, ref, label) {
+  const pt = {
+    id: ++annoSeq,
+    label: label || nextAnnoLabel(),
+    x: coords.x, y: coords.y, z: coords.z,
+    ref: ref || null
+  };
+  annoPoints.push(pt);
+  return pt;
+}
+function ensureVertexPoint(label) {
+  let pt = annoPoints.find(p => p.ref === label);
+  if (!pt) {
+    const v = model.vertices.find(v => v.label === label);
+    pt = addAnnoPoint(v, label, label);
+  }
+  return pt;
+}
+function clearAnnotations() {
+  annoPoints = []; annoLines = []; annoAngles = [];
+  annoPlanes = []; annoLinePlanes = []; annoPending = [];
+  renderAnnoList();
+}
+function setAnnoMode(mode) {
+  annoMode = mode;
+  annoPending = [];
+  document.querySelectorAll('#annoToolbar button').forEach(b =>
+    b.classList.toggle('active', b.dataset.mode === mode));
+  updateAnnoHint();
+  draw();
+}
+function updateAnnoHint() {
+  const el = document.getElementById('annoHint');
+  if (annoMode === 'rotate') { el.style.display = 'none'; el.textContent = ''; return; }
+  const need = ANNO_NEED[annoMode];
+  el.style.display = 'block';
+  el.textContent = ANNO_HINT[annoMode] +
+    (need ? ' 已选 ' + annoPending.length + ' / ' + need + ' 个点。' : '');
+}
+function annoFail(text) {
+  annoPending = [];
+  updateAnnoHint();
+  showMsg('warn', text);
+  draw();
+}
+function finishAnnoSelection() {
+  const ids = annoPending.slice();
+  const pts = ids.map(id => pointCoords(annoById(id)));
+  const labels = ids.map(id => annoById(id).label);
+  if (annoMode === 'addLine') {
+    if (ids[0] === ids[1]) return annoFail('两个点是同一个点，换一个点再连线。');
+    if (annoLines.some(l => (l.a === ids[0] && l.b === ids[1]) || (l.a === ids[1] && l.b === ids[0])))
+      return annoFail('线段 ' + labels.join('') + ' 已经加过了。');
+    annoLines.push({ id: ++annoSeq, a: ids[0], b: ids[1],
+      dashed: document.getElementById('annoDashed').checked });
+    showMsg('ok', '已加线 ' + labels.join('') + '，长度 ' + fmt(dist(pts[0], pts[1])) + '。');
+  } else if (annoMode === 'midpoint') {
+    if (ids[0] === ids[1]) return annoFail('两个点是同一个点，换一个点再取中点。');
+    const mid = addAnnoPoint(midpointOf(pts[0], pts[1]));
+    showMsg('ok', '已生成 ' + labels.join('') + ' 的中点 ' + mid.label + '。');
+  } else if (annoMode === 'angle') {
+    if (new Set(ids).size < 3) return annoFail('测角需要 3 个不同的点，请重新选。');
+    const deg = angleDegrees(pts[0], pts[1], pts[2]);
+    if (deg === null) return annoFail('选的点重合了，测不了角，请重新选。');
+    annoAngles.push({ id: ++annoSeq, a: ids[0], b: ids[1], c: ids[2] });
+    showMsg('ok', '∠' + labels.join('') + ' = ' + deg.toFixed(1) + '°。');
+  } else if (annoMode === 'planeAngle') {
+    if (new Set(ids.slice(0, 3)).size < 3 || new Set(ids.slice(3)).size < 3)
+      return annoFail('每个面需要 3 个不同的点，请重新选。');
+    const deg = planeAngleDegrees(pts[0], pts[1], pts[2], pts[3], pts[4], pts[5]);
+    if (deg === null) return annoFail('有三个点共线，定不了平面，请换一个点重新选。');
+    annoPlanes.push({ id: ++annoSeq, face1: ids.slice(0, 3), face2: ids.slice(3) });
+    showMsg('ok', '面 ' + labels.slice(0, 3).join('') + ' 与面 ' + labels.slice(3).join('') +
+      ' 的夹角 = ' + deg.toFixed(1) + '°（锐角；钝角为 ' + (180 - deg).toFixed(1) + '°）。');
+  } else if (annoMode === 'linePlane') {
+    if (ids[0] === ids[1] || new Set(ids.slice(2)).size < 3)
+      return annoFail('直线需要 2 个不同点、平面需要 3 个不同点，请重新选。');
+    const deg = linePlaneAngleDegrees(pts[0], pts[1], pts[2], pts[3], pts[4]);
+    if (deg === null) return annoFail('三个点共线定不了平面，或直线两点重合，请重新选。');
+    annoLinePlanes.push({ id: ++annoSeq, line: ids.slice(0, 2), face: ids.slice(2) });
+    showMsg('ok', '线 ' + labels.slice(0, 2).join('') + ' 与面 ' + labels.slice(2).join('') +
+      ' 的夹角 = ' + deg.toFixed(1) + '°。');
+  }
+  annoPending = [];
+  updateAnnoHint();
+  renderAnnoList();
+  draw();
+}
+function pickAnnoPoint(sx, sy) {
+  const view = computeView();
+  if (!view) return null;
+  let best = null, bestD = 30;
+  const consider = (pt, coords) => {
+    const p = projectPoint(coords, view);
+    const d = Math.hypot(p.sx - sx, p.sy - sy);
+    if (d < bestD) { bestD = d; best = pt; }
+  };
+  annoPoints.forEach(pt => consider(pt, pointCoords(pt)));
+  if (model) model.vertices.filter(v => !v.label.startsWith('_'))
+    .forEach(v => consider({ vertexLabel: v.label }, v));
+  if (!best) return null;
+  return best.vertexLabel ? ensureVertexPoint(best.vertexLabel) : best;
+}
+function handleAnnoClick(sx, sy) {
+  if (!model) return;
+  const pt = pickAnnoPoint(sx, sy);
+  if (annoMode === 'addPoint') {
+    if (pt) {
+      showMsg('ok', '已吸附到点 ' + pt.label + '。');
+    } else {
+      const coords = unprojectToBase(sx, sy);
+      if (!coords) return;
+      const np = addAnnoPoint(coords);
+      showMsg('ok', '已加点 ' + np.label + '（' + fmt(np.x) + ', ' + fmt(np.y) + ', ' + fmt(np.z) + '）。');
+    }
+    renderAnnoList(); draw();
+    return;
+  }
+  if (!pt) {
+    showMsg('warn', '没点到点，请点模型顶点或已加的点（会自动吸附）。');
+    return;
+  }
+  annoPending.push(pt.id);
+  updateAnnoHint();
+  draw();
+  if (annoPending.length >= ANNO_NEED[annoMode]) finishAnnoSelection();
+}
+function annoLabel(id) { const p = annoById(id); return p ? p.label : '?'; }
+function annoCoords(id) { return pointCoords(annoById(id)); }
+
+function drawAnnotations(modelPts) {
+  const view = computeView();
+  if (!view) return;
+  const proj = id => { const c = annoCoords(id); return c ? projectPoint(c, view) : null; };
+  const drawFace = (ids, color) => {
+    const ps = ids.map(proj);
+    if (ps.some(p => !p)) return;
+    ctx.beginPath();
+    ps.forEach((p, i) => i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy));
+    ctx.closePath();
+    ctx.globalAlpha = 0.30; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.strokeStyle = color; ctx.lineWidth = 1.6; ctx.setLineDash([]); ctx.stroke();
+    // 法向量箭头
+    const cs = ids.map(annoCoords);
+    const n = planeNormal(cs[0], cs[1], cs[2]);
+    if (n) {
+      const cen = { x: (cs[0].x + cs[1].x + cs[2].x) / 3,
+                    y: (cs[0].y + cs[1].y + cs[2].y) / 3,
+                    z: (cs[0].z + cs[1].z + cs[2].z) / 3 };
+      let r = 0;
+      cs.forEach(c => { r = Math.max(r, dist(c, cen)); });
+      const tip = { x: cen.x + n.x * r * 0.7, y: cen.y + n.y * r * 0.7, z: cen.z + n.z * r * 0.7 };
+      const a = projectPoint(cen, view), b = projectPoint(tip, view);
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy);
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(b.sx, b.sy, 3, 0, Math.PI * 2);
+      ctx.fillStyle = color; ctx.fill();
+    }
+  };
+  annoPlanes.forEach(pl => { drawFace(pl.face1, '#0891b2'); drawFace(pl.face2, '#9333ea'); });
+  annoLinePlanes.forEach(lp => drawFace(lp.face, '#0891b2'));
+
+  const drawSeg = (aId, bId, color, dashed, width) => {
+    const a = proj(aId), b = proj(bId);
+    if (!a || !b) return null;
+    ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy);
+    ctx.strokeStyle = color; ctx.lineWidth = width || 2.4;
+    ctx.setLineDash(dashed ? [6, 5] : []); ctx.stroke(); ctx.setLineDash([]);
+    return { a, b };
+  };
+  const drawText = (text, x, y, color) => {
+    ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'center';
+    ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color; ctx.fillText(text, x, y);
+  };
+  annoLines.forEach(l => {
+    const seg = drawSeg(l.a, l.b, '#db2777', l.dashed);
+    if (seg) {
+      const len = dist(annoCoords(l.a), annoCoords(l.b));
+      drawText(annoLabel(l.a) + annoLabel(l.b) + '=' + fmt(len),
+        (seg.a.sx + seg.b.sx) / 2, (seg.a.sy + seg.b.sy) / 2 - 6, '#be185d');
+    }
+  });
+  annoLinePlanes.forEach(lp => drawSeg(lp.line[0], lp.line[1], '#db2777', false, 3));
+  annoAngles.forEach(an => {
+    drawSeg(an.b, an.a, '#db2777', false, 2);
+    drawSeg(an.b, an.c, '#db2777', false, 2);
+    const A = annoCoords(an.a), B = annoCoords(an.b), C = annoCoords(an.c);
+    const deg = angleDegrees(A, B, C);
+    // 角度弧：沿两边方向插值
+    const u = sub(A, B), v = sub(C, B);
+    const lu = Math.hypot(u.x, u.y, u.z), lv = Math.hypot(v.x, v.y, v.z);
+    if (lu > 0 && lv > 0) {
+      const r = Math.min(lu, lv) * 0.35;
+      ctx.beginPath();
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        let d = { x: u.x / lu * (1 - t) + v.x / lv * t,
+                  y: u.y / lu * (1 - t) + v.y / lv * t,
+                  z: u.z / lu * (1 - t) + v.z / lv * t };
+        const ld = Math.hypot(d.x, d.y, d.z) || 1;
+        const p = projectPoint({ x: B.x + d.x / ld * r, y: B.y + d.y / ld * r, z: B.z + d.z / ld * r }, view);
+        i === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy);
+      }
+      ctx.strokeStyle = '#db2777'; ctx.lineWidth = 2; ctx.setLineDash([]); ctx.stroke();
+    }
+    const bp = proj(an.b);
+    if (bp && deg !== null)
+      drawText('∠' + annoLabel(an.a) + annoLabel(an.b) + annoLabel(an.c) + '=' + deg.toFixed(1) + '°',
+        bp.sx, bp.sy - 14, '#be185d');
+  });
+  annoPlanes.forEach(pl => {
+    const cs = pl.face1.concat(pl.face2).map(annoCoords);
+    const deg = planeAngleDegrees(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5]);
+    const cen = { x: 0, y: 0, z: 0 };
+    cs.forEach(c => { cen.x += c.x / 6; cen.y += c.y / 6; cen.z += c.z / 6; });
+    const p = projectPoint(cen, view);
+    if (deg !== null) drawText(deg.toFixed(1) + '°', p.sx, p.sy - 10, '#6d28d9');
+  });
+  annoLinePlanes.forEach(lp => {
+    const deg = linePlaneAngleDegrees(annoCoords(lp.line[0]), annoCoords(lp.line[1]),
+      annoCoords(lp.face[0]), annoCoords(lp.face[1]), annoCoords(lp.face[2]));
+    const p = proj(lp.line[0]);
+    if (p && deg !== null) drawText(deg.toFixed(1) + '°', p.sx, p.sy - 14, '#be185d');
+  });
+  // 标注点
+  annoPoints.forEach(pt => {
+    const c = pointCoords(pt);
+    if (!c) return;
+    const p = projectPoint(c, view);
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#db2777'; ctx.fill();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = '#fff'; ctx.stroke();
+    if (!pt.ref) drawText(pt.label, p.sx + 10, p.sy - 8, '#be185d');
+  });
+  // 待选点高亮
+  annoPending.forEach((id, i) => {
+    const p = proj(id);
+    if (!p) return;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, 10, 0, Math.PI * 2);
+    ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 2.4; ctx.setLineDash([]); ctx.stroke();
+    drawText(String(i + 1), p.sx, p.sy - 14, '#1d4ed8');
+  });
+}
+
+function renderAnnoList() {
+  const box = document.getElementById('annoList');
+  if (!box) return;
+  const rows = [];
+  annoPoints.forEach(pt => {
+    const c = pointCoords(pt);
+    rows.push('<div class="annoRow"><span class="grow">点 <b>' + escapeHtml(pt.label) + '</b>' +
+      (pt.ref ? '（模型顶点）' : '（' + fmt(c.x) + ', ' + fmt(c.y) + ', ' + fmt(c.z) + '）') +
+      '</span><button class="ghost" data-anno-del-point="' + pt.id + '">删除</button></div>');
+  });
+  annoLines.forEach(l => {
+    rows.push('<div class="annoRow"><span class="grow">线段 <b>' + annoLabel(l.a) + annoLabel(l.b) +
+      '</b> = ' + fmt(dist(annoCoords(l.a), annoCoords(l.b))) + (l.dashed ? '（虚线）' : '（实线）') +
+      '</span><button class="ghost" data-anno-toggle-line="' + l.id + '">' + (l.dashed ? '改实线' : '改虚线') +
+      '</button><button class="ghost" data-anno-del-line="' + l.id + '">删除</button></div>');
+  });
+  annoAngles.forEach(an => {
+    const deg = angleDegrees(annoCoords(an.a), annoCoords(an.b), annoCoords(an.c));
+    rows.push('<div class="annoRow"><span class="grow">∠' + annoLabel(an.a) + annoLabel(an.b) +
+      annoLabel(an.c) + ' = <b>' + (deg === null ? '—' : deg.toFixed(1) + '°') +
+      '</span><button class="ghost" data-anno-del-angle="' + an.id + '">删除</button></div>');
+  });
+  annoPlanes.forEach(pl => {
+    const cs = pl.face1.concat(pl.face2).map(annoCoords);
+    const deg = planeAngleDegrees(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5]);
+    rows.push('<div class="annoRow"><span class="grow">面 ' + pl.face1.map(annoLabel).join('') +
+      ' 与面 ' + pl.face2.map(annoLabel).join('') + ' 夹角 = <b>' +
+      (deg === null ? '—' : deg.toFixed(1) + '°') + '</b>（锐角，钝角 ' +
+      (deg === null ? '—' : (180 - deg).toFixed(1) + '°') +
+      '）</span><button class="ghost" data-anno-del-plane="' + pl.id + '">删除</button></div>');
+  });
+  annoLinePlanes.forEach(lp => {
+    const deg = linePlaneAngleDegrees(annoCoords(lp.line[0]), annoCoords(lp.line[1]),
+      annoCoords(lp.face[0]), annoCoords(lp.face[1]), annoCoords(lp.face[2]));
+    rows.push('<div class="annoRow"><span class="grow">线 ' + lp.line.map(annoLabel).join('') +
+      ' 与面 ' + lp.face.map(annoLabel).join('') + ' 夹角 = <b>' +
+      (deg === null ? '—' : deg.toFixed(1) + '°') +
+      '</span><button class="ghost" data-anno-del-lineplane="' + lp.id + '">删除</button></div>');
+  });
+  box.innerHTML = rows.length ? rows.join('')
+    : '<p class="empty">还没有标注。选「加点」点模型，或按坐标添加。</p>';
+  const on = (attr, fn) => box.querySelectorAll('[' + attr + ']').forEach(btn =>
+    btn.addEventListener('click', () => fn(parseInt(btn.getAttribute(attr), 10))));
+  on('data-anno-del-point', id => {
+    annoPoints = annoPoints.filter(p => p.id !== id);
+    annoLines = annoLines.filter(l => l.a !== id && l.b !== id);
+    annoAngles = annoAngles.filter(a => ![a.a, a.b, a.c].includes(id));
+    annoPlanes = annoPlanes.filter(pl => !pl.face1.concat(pl.face2).includes(id));
+    annoLinePlanes = annoLinePlanes.filter(lp => !lp.line.concat(lp.face).includes(id));
+    annoPending = annoPending.filter(x => x !== id);
+    updateAnnoHint(); renderAnnoList(); draw();
+  });
+  on('data-anno-del-line', id => { annoLines = annoLines.filter(l => l.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-toggle-line', id => {
+    const l = annoLines.find(l => l.id === id);
+    if (l) l.dashed = !l.dashed;
+    renderAnnoList(); draw();
+  });
+  on('data-anno-del-angle', id => { annoAngles = annoAngles.filter(a => a.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-plane', id => { annoPlanes = annoPlanes.filter(pl => pl.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-lineplane', id => { annoLinePlanes = annoLinePlanes.filter(lp => lp.id !== id); renderAnnoList(); draw(); });
+}
+
+document.querySelectorAll('#annoToolbar button').forEach(btn =>
+  btn.addEventListener('click', () => setAnnoMode(btn.dataset.mode)));
+document.getElementById('annoAddCoord').addEventListener('click', () => {
+  const x = parseFloat(document.getElementById('annoX').value);
+  const y = parseFloat(document.getElementById('annoY').value);
+  const z = parseFloat(document.getElementById('annoZ').value);
+  if (![x, y, z].every(Number.isFinite)) { showMsg('err', '坐标要填数字。'); return; }
+  const pt = addAnnoPoint({ x, y, z });
+  showMsg('ok', '已加点 ' + pt.label + '（' + fmt(x) + ', ' + fmt(y) + ', ' + fmt(z) + '）。');
+  renderAnnoList(); draw();
+});
+document.getElementById('annoClear').addEventListener('click', () => {
+  clearAnnotations();
+  updateAnnoHint();
+  showMsg('ok', '标注已清空。');
+  draw();
+});
+
+
+/* ============ 初始化 ============ */
+fetch('/api/status').then(r => r.json()).then(s => {
+  if (s && s.ok && !s.ai_configured) {
+    showMsg('warn', '提示：本站识图功能尚未配置 AI 密钥，上传识别暂时不可用；内置示例和手动改坐标可以正常使用。');
+  }
+}).catch(() => {});
+setModel(EXAMPLES.pyramid);
+</script>
+</body>
+</html>
