@@ -123,10 +123,9 @@ function cleanModel(raw) {
 }
 
 // ---------- 调用视觉模型 ----------
-async function recognize(env, imageDataUrl) {
+async function callModel(env, imageDataUrl, model) {
   const apiKey = env.AI_API_KEY || '';
   const baseUrl = (env.AI_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const model = env.AI_MODEL || 'glm-4.6v-flash';
   const resp = await fetch(baseUrl + '/chat/completions', {
     method: 'POST',
     headers: {
@@ -164,6 +163,22 @@ async function recognize(env, imageDataUrl) {
     throw err;
   }
   return cleaned;
+}
+
+// 免费模型高峰期会返回 429（访问量过大），自动换备用免费模型重试
+async function recognize(env, imageDataUrl) {
+  const models = [env.AI_MODEL || 'glm-4.6v-flash', 'glm-4v-flash'];
+  let lastErr;
+  for (const model of models) {
+    try {
+      return await callModel(env, imageDataUrl, model);
+    } catch (e) {
+      lastErr = e;
+      if (e.userError) throw e;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+  throw new Error('免费识图模型当前访问量过大，请等一两分钟再点一次识别。（' + (lastErr && lastErr.message ? lastErr.message.slice(0, 120) : '') + '）');
 }
 
 function jsonResponse(status, obj) {
