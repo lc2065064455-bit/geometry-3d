@@ -52,9 +52,9 @@ const RECOGNIZE_PROMPT = [
   '"notes":"识别说明或不确定之处"}',
   '要求：',
   '1. vertices 包含图中所有标注顶点（A、B、C、P、E、A1 等）。坐标必须按题干条件推算，不要凭图面位置估：先读题干的长度、平行、垂直、中点、等腰等条件，选一个顶点为原点、两条互相垂直的边为 x/y 轴、竖直方向为 z 轴，逐个算出每个顶点的坐标，使任意两点距离与题干给的长度一致（可整体等比例缩放，但比例不能变）。底面放在 z=0 平面。例如直角梯形 AB//CD、AB⊥BC、AB=2CD=2BC 时，设 B=(0,0,0)、C=(0,1,0) 一类坐标并保证 CD=BC、AB=2BC；中点坐标取两端点平均；等长棱 PB=PC=PD 时 P 到 B、C、D 的距离必须相等，由此解出 P 的高度，高度不能随意取 1。输出前自查：每条已知长度、平行、垂直、中点关系是否都满足，不满足就修正坐标再输出。',
-  '2. edges 必须包含图中每一条线段，逐条核对每个顶点与哪些顶点连线，一条不要漏：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux）。例如正三棱柱 ABC-A1B1C1 图中除 9 条棱外，对角线 AB1、A1B、A1D、BD（D 为 CC1 中点）都要写成 {"a":"A","b":"B1","type":"aux"} 这样的 aux 边，不能因为不是棱就省略。',
+  '2. edges 包含图中线段：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux）。aux 必须保守：只写图中明确画出的线段，逐条对照原图线条，确认两端点之间真有一条线再写；不要因为某个侧面或底面存在对角线就自动补全，图中没画的对角线一律不要写（例如只画了 AB1 就只写 AB1，不要顺手补 A1B、AC1、CA1、BC1），宁可少写不要多写。特别注意连到中点、垂足等辅助点的线（如 D 为 CC1 中点时图中的 A1D、BD），这类线容易漏，逐个辅助点核对它连了哪几条线。输出前逐条复核 aux：每条都要能在原图指出对应线条，指不出来的删掉。',
   '3. faces 为各个面的顶点标签数组，按顺序绕面一周。曲面体（圆锥/圆柱）用多边形近似底面，并在 notes 中说明。',
-  '4. known_conditions 抄录图中题干的已知条件和求证/求解结论（如“求证 AB1⊥平面 A1BD”也要抄），没有题干则为空数组。',
+  '4. known_conditions 抄录图中题干的已知条件，求证/求解结论必须单独一条原样抄录（如“求证 AB1⊥平面 A1BD”），题干最后一行也不要漏；没有题干则为空数组。',
   '5. 如果图片不是立体几何图形，返回 {"error":"不是立体几何图形"}。'
 ].join('\n');
 
@@ -71,9 +71,9 @@ const EXTRACT_PROMPT = [
   '"notes":"识别说明或不确定之处"}',
   '要求：',
   '1. vertices 只列图中所有标注顶点的标签（A、B、C、P、E、O、A1 等，中点、垂足等辅助点也要列），不要坐标。曲面体（圆锥/圆柱）用多边形近似底面，底面近似顶点也列入，并在 notes 中说明。',
-  '2. edges 必须包含图中每一条线段，逐条核对每个顶点与哪些顶点连线，一条不要漏：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux，前端橙色显示）。例如正三棱柱 ABC-A1B1C1 图中除 9 条棱外，对角线 AB1、A1B、A1D、BD（D 为 CC1 中点）都要写成 {"a":"A","b":"B1","type":"aux"} 这样的 aux 边，不能因为不是棱就省略；四棱锥图中的对角线 BD、AC、高线 PO 同理写 aux。输出前数一遍：图中线段条数与 edges 条数是否一致。',
+  '2. edges 包含图中线段：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux，前端橙色显示）。aux 必须保守：只提取图中明确画出的线段，逐条对照原图线条，确认两端点之间真有一条线再写；不要因为某个侧面或底面存在对角线就自动补全所有对角线，图中没画的对角线一律不要写（例如正三棱柱图只画了 AB1 就只写 AB1，不要顺手补 A1B、AC1、CA1、BC1；四棱锥图只画了 BD 就不要补 AC），宁可少写不要多写。特别注意连到中点、垂足等辅助点的线（如 D 为 CC1 中点时图中的 A1D、BD），这类线容易漏，逐个辅助点核对它连了哪几条线。输出前逐条复核 aux 并数一遍：每条 aux 都要能在原图指出对应线条，指不出来的删掉；edges 条数应与图中实际线段条数一致，多了说明误报。',
   '3. faces 为各个面的顶点标签数组，按顺序绕面一周。',
-  '4. known_conditions 必须把题干条件逐条抄全，一条一个字符串：所有长度数值（如 BD=4、PB=PC=PD=√5）、长度比例（如 AB=2CD=2BC）、平行（如 AB//CD）、垂直（如 AB⊥BC、PA⊥底面ABCD）、中点（如 O为BD的中点）、等长、图形形状（如底面ABCD为直角梯形、正方体棱长为2）等，一个都不要漏；求证/求解结论（如“求证 AB1⊥平面 A1BD”“求平面 PAD 与平面 PBC 所成二面角”）也要抄进 known_conditions。没有题干则为空数组。',
+  '4. known_conditions 必须把题干条件逐条抄全，一条一个字符串：所有长度数值（如 BD=4、PB=PC=PD=√5）、长度比例（如 AB=2CD=2BC）、平行（如 AB//CD）、垂直（如 AB⊥BC、PA⊥底面ABCD）、中点（如 O为BD的中点）、等长、图形形状（如底面ABCD为直角梯形、正方体棱长为2）等，一个都不要漏；求证/求解结论必须单独一条原样抄进 known_conditions（如“求证 AB1⊥平面 A1BD”“求平面 PAD 与平面 PBC 所成二面角”），题干最后一行也不要漏，服务端靠它补辅助线。没有题干则为空数组。',
   '5. 如果图片不是立体几何图形，返回 {"error":"不是立体几何图形"}。'
 ].join('\n');
 
@@ -152,8 +152,11 @@ function extractJson(text) {
 // 但题干求证里提到的线段（如“求证 AB1⊥平面 A1BD”）可确定补出。
 // 保守规则防误报：
 // - 恰好两个顶点标签连写的序列（如 AB1、BD、CC1）视为线段提及；
-// - “平面”后跟 3 个以上标签（如平面 A1BD）视为该平面三角形/多边形的边，
-//   但若该组点正好是一个已识别的面（如平面 ABCD 是底面），不补对角线；
+// - “平面”后跟 3 个以上标签（如平面 A1BD）视为该平面三角形/多边形的边；
+//   三角形平面（如 A1BD）即使被视觉模型列进了 faces 也要补三边——
+//   它的边是图中画出的辅助线，不是几何体的面（实测曾因此漏补 BD、A1D）；
+//   4 个以上点且正好是一个已识别的面（如平面 ABCD 是底面）才不补对角线；
+// - 文本先去掉全部空白，兼容“平面 A1 B D”“AB1 ⊥ 平面 A1BD”等带空格抄法；
 // - 其他 3 个以上标签连写（如 ABC-A1B1C1、底面ABCD）不解析，避免把面名拆成对角线。
 function parseAuxEdges(texts, labels, faces) {
   const labelSet = new Set(labels);
@@ -173,7 +176,7 @@ function parseAuxEdges(texts, labels, faces) {
   const subDigits = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9' };
   for (const rawText of Array.isArray(texts) ? texts : []) {
     if (typeof rawText !== 'string') continue;
-    const text = rawText.replace(/[₀-₉]/g, ch => subDigits[ch]).replace(/[′’]/g, "'");
+    const text = rawText.replace(/[₀-₉]/g, ch => subDigits[ch]).replace(/[′’]/g, "'").replace(/\s+/g, '');
     let i = 0;
     while (i < text.length) {
       // 在位置 i 尝试匹配一个顶点标签（长标签优先，A1 先于 A）
@@ -205,7 +208,8 @@ function parseAuxEdges(texts, labels, faces) {
         addPair(seq[0], seq[1]);
       } else if (seq.length >= 3 && isPlane) {
         const uniq = [...new Set(seq)];
-        if (!faceKeys.has([...uniq].sort().join('|'))) {
+        // 三角形平面三边必补（辅助面常被模型误列为 faces）；多边形已有面才跳过对角线
+        if (uniq.length === 3 || !faceKeys.has([...uniq].sort().join('|'))) {
           for (let x = 0; x < uniq.length; x++) {
             for (let y = x + 1; y < uniq.length; y++) addPair(uniq[x], uniq[y]);
           }
@@ -261,13 +265,13 @@ function cleanModel(raw) {
     if (face.length >= 3) faces.push(face);
   }
 
-  const known = (Array.isArray(raw.known_conditions) ? raw.known_conditions : [])
-    .filter(s => typeof s === 'string' && s.trim())
-    .map(s => s.trim().slice(0, 200))
-    .slice(0, 20);
+  const rawKnown = (Array.isArray(raw.known_conditions) ? raw.known_conditions : [])
+    .filter(s => typeof s === 'string' && s.trim());
+  const known = rawKnown.map(s => s.trim().slice(0, 200)).slice(0, 20);
 
-  // 辅助线保底：从题干/求证文本解析线段名补 aux 边（两端顶点须存在、边不存在才补）
-  const auxTexts = [...known, typeof raw.notes === 'string' ? raw.notes : ''];
+  // 辅助线保底：从题干/求证文本解析线段名补 aux 边（两端顶点须存在、边不存在才补）。
+  // 用未截断的 rawKnown 解析，避免求证句排在后面被条数/长度上限截掉而漏补。
+  const auxTexts = [...rawKnown.slice(0, 50), typeof raw.notes === 'string' ? raw.notes : ''];
   for (const e of parseAuxEdges(auxTexts, [...seen], faces)) {
     if (seen.has(e.a) && seen.has(e.b)) pushEdge(e.a, e.b, 'aux');
   }
@@ -1026,25 +1030,110 @@ function solveConstraints(labels, constraints, faces, solidType, _normalized) {
 }
 
 // ---------- 调用模型（OpenAI 兼容接口，视觉/文本共用） ----------
-async function callChat(env, model, messages) {
+// 可靠性设计（2026-12-15 识别失败修复）：
+// 旧版上游调用无超时，三步失败再回退两步+单步 4 个模型，429 只隔 1.5s 连打，
+// 总耗时可拖到几分钟，手机浏览器先放弃，前端只能报“网络请求失败”。
+// 新版：单次上游 25s 超时、整单 80s 预算、429/5xx 指数退避 1s/2s/4s+抖动、
+// 模型去重轮换、限流/超时不再回退重复打同一批模型、错误带明确 code。
+const UPSTREAM_TIMEOUT_MS = 25000;
+const TOTAL_BUDGET_MS = 80000;
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function codedError(code, message) {
+  const e = new Error(message);
+  e.code = code;
+  e.retryable = code === 'RATE_LIMITED' || code === 'UPSTREAM' || code === 'TIMEOUT';
+  return e;
+}
+function makeBudget(env) {
+  const total = parseInt((env && env.AI_TOTAL_BUDGET_MS) || '', 10) || TOTAL_BUDGET_MS;
+  const deadline = Date.now() + total;
+  return { deadline, remaining: () => deadline - Date.now() };
+}
+function retryBaseMs(env) {
+  return parseInt((env && env.AI_RETRY_BASE_MS) || '', 10) || 1000;
+}
+// 第 attempt 次失败后的退避：1s/2s/4s（以 base 为单位）+ 0~30% 随机抖动，防同时重试撞限流
+function backoffDelay(env, attempt) {
+  const base = retryBaseMs(env) * Math.pow(2, attempt);
+  return base + Math.random() * base * 0.3;
+}
+async function waitBackoff(env, budget, attempt) {
+  const delay = backoffDelay(env, attempt);
+  if (budget && budget.remaining() < delay + 1000) return false; // 预算不够就别等了
+  await sleep(delay);
+  return true;
+}
+
+async function callChat(env, model, messages, budget) {
   const apiKey = env.AI_API_KEY || '';
   const baseUrl = (env.AI_BASE_URL || 'https://open.bigmodel.cn/api/paas/v4').replace(/\/+$/, '');
-  const resp = await fetch(baseUrl + '/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + apiKey
-    },
-    body: JSON.stringify({ model, temperature: 0, messages })
+  const perCall = parseInt((env && env.AI_UPSTREAM_TIMEOUT_MS) || '', 10) || UPSTREAM_TIMEOUT_MS;
+  const remaining = budget ? budget.remaining() : perCall;
+  if (remaining <= 0) throw codedError('TIMEOUT', '识别总时间预算已用完');
+  const timeoutMs = Math.max(1, Math.min(perCall, remaining));
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      if (controller) { try { controller.abort(); } catch (e) { /* ignore */ } }
+      reject(codedError('TIMEOUT', '识图模型响应超时（' + Math.round(timeoutMs / 1000) + ' 秒）'));
+    }, timeoutMs);
   });
+  let resp;
+  try {
+    resp = await Promise.race([
+      fetch(baseUrl + '/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + apiKey
+        },
+        body: JSON.stringify({ model, temperature: 0, messages }),
+        signal: controller ? controller.signal : undefined
+      }),
+      timeoutPromise
+    ]);
+  } catch (e) {
+    if (e && e.code === 'TIMEOUT') throw e;
+    if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) {
+      throw codedError('TIMEOUT', '识图模型响应超时');
+    }
+    throw codedError('UPSTREAM', '连接识图服务失败：' + (e && e.message ? e.message.slice(0, 120) : '网络异常'));
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!resp.ok) {
     const body = await resp.text().catch(() => '');
-    throw new Error('识图接口返回 ' + resp.status + (body ? '：' + body.slice(0, 200) : ''));
+    if (resp.status === 429) {
+      throw codedError('RATE_LIMITED', '免费识图模型访问量过大（429）' + (body ? '：' + body.slice(0, 120) : ''));
+    }
+    const err = codedError('UPSTREAM', '识图接口返回 ' + resp.status + (body ? '：' + body.slice(0, 200) : ''));
+    if (resp.status < 500) err.retryable = false; // 401/400 等重试也没用
+    throw err;
   }
-  const data = await resp.json();
+  let data;
+  try { data = await resp.json(); } catch (e) {
+    throw codedError('UPSTREAM', '识图接口返回内容无法解析');
+  }
   return data && data.choices && data.choices[0] && data.choices[0].message
     ? data.choices[0].message.content
     : '';
+}
+
+// 同一模型重试（文本模型用）：429/5xx/超时退避重试，最多 3 次，受总预算约束
+async function callChatRetry(env, model, messages, budget) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await callChat(env, model, messages, budget);
+    } catch (e) {
+      lastErr = e;
+      if (!e.retryable || attempt === 2) throw e;
+      if (!(await waitBackoff(env, budget, attempt))) throw e;
+    }
+  }
+  throw lastErr;
 }
 
 function visionMessages(prompt, imageDataUrl) {
@@ -1064,24 +1153,29 @@ function throwIfError(parsed) {
     throw err;
   }
 }
+function parseError(message) {
+  const e = new Error(message);
+  e.code = 'PARSE';
+  return e;
+}
 
 // 单步旧逻辑：视觉模型直接给坐标（两步失败时保底）
-async function callModel(env, imageDataUrl, model) {
-  const text = await callChat(env, model, visionMessages(RECOGNIZE_PROMPT, imageDataUrl));
+async function callModel(env, imageDataUrl, model, budget) {
+  const text = await callChat(env, model, visionMessages(RECOGNIZE_PROMPT, imageDataUrl), budget);
   const parsed = extractJson(text);
   throwIfError(parsed);
   const cleaned = cleanModel(parsed);
-  if (!cleaned) throw new Error('模型返回内容无法解析为几何结构，请换一张更清晰的图重试');
+  if (!cleaned) throw parseError('模型返回内容无法解析为几何结构，请换一张更清晰的图重试');
   return cleaned;
 }
 
 // 第一步：视觉模型只提取结构（顶点标签/棱/面/条件），不要坐标
-async function callExtract(env, imageDataUrl, model) {
-  const text = await callChat(env, model, visionMessages(EXTRACT_PROMPT, imageDataUrl));
+async function callExtract(env, imageDataUrl, model, budget) {
+  const text = await callChat(env, model, visionMessages(EXTRACT_PROMPT, imageDataUrl), budget);
   const parsed = extractJson(text);
   throwIfError(parsed);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('结构提取结果无法解析');
+    throw parseError('结构提取结果无法解析');
   }
   // 顶点标签：兼容 ["A",...] 和 [{"label":"A"},...] 两种返回
   const labels = [];
@@ -1093,7 +1187,7 @@ async function callExtract(env, imageDataUrl, model) {
     seen.add(label);
     labels.push(label.slice(0, 8));
   }
-  if (labels.length < 3) throw new Error('结构提取结果顶点不足');
+  if (labels.length < 3) throw parseError('结构提取结果顶点不足');
   return {
     solid_type: typeof parsed.solid_type === 'string' ? parsed.solid_type : '立体图形',
     vertices: labels,
@@ -1105,53 +1199,64 @@ async function callExtract(env, imageDataUrl, model) {
 }
 
 // 第二步：文本模型根据结构和条件解坐标，只返回 vertices
-async function callSolve(env, structure) {
+async function callSolve(env, structure, budget) {
   const model = env.AI_TEXT_MODEL || 'glm-4-flash';
-  const text = await callChat(env, model, [{ role: 'user', content: buildSolvePrompt(structure) }]);
+  const text = await callChatRetry(env, model, [{ role: 'user', content: buildSolvePrompt(structure) }], budget);
   const parsed = extractJson(text);
   throwIfError(parsed);
   const vertices = Array.isArray(parsed) ? parsed
     : (parsed && Array.isArray(parsed.vertices) ? parsed.vertices : null);
-  if (!vertices || vertices.length < 3) throw new Error('坐标求解结果无法解析');
+  if (!vertices || vertices.length < 3) throw parseError('坐标求解结果无法解析');
   return vertices;
 }
 
-// 第一步提取结构（视觉模型轮换防 429）
-async function extractStructure(env, imageDataUrl, visionModels) {
+// 视觉模型轮换：去重顺序 4.6v -> 4.1v-thinking -> 4v；
+// 429/5xx/超时换模型前指数退避（1s/2s/4s+抖动），解析失败短等 0.3s 换下一个
+async function withVisionModels(env, budget, fn) {
+  const models = [...new Set([env.AI_MODEL || 'glm-4.6v-flash', 'glm-4.1v-thinking-flash', 'glm-4v-flash'])];
   let lastErr;
-  for (const model of visionModels) {
+  for (let i = 0; i < models.length; i++) {
     try {
-      return await callExtract(env, imageDataUrl, model);
+      return await fn(models[i]);
     } catch (e) {
       lastErr = e;
       if (e.userError) throw e;
-      await new Promise(r => setTimeout(r, 1500));
+      if (i === models.length - 1) break;
+      if (e.retryable) {
+        if (!(await waitBackoff(env, budget, i))) break;
+      } else {
+        await sleep(Math.min(300, Math.max(0, budget ? budget.remaining() : 300)));
+      }
     }
   }
-  throw lastErr || new Error('结构提取失败');
+  throw lastErr || new Error('视觉模型调用失败');
+}
+
+async function extractStructure(env, imageDataUrl, budget) {
+  return withVisionModels(env, budget, model => callExtract(env, imageDataUrl, model, budget));
 }
 
 // 三步识别第二步：文本模型把条件翻译成约束 JSON
-async function callConstraints(env, structure) {
+async function callConstraints(env, structure, budget) {
   const model = env.AI_TEXT_MODEL || 'glm-4-flash';
-  const text = await callChat(env, model, [{ role: 'user', content: buildConstraintPrompt(structure) }]);
+  const text = await callChatRetry(env, model, [{ role: 'user', content: buildConstraintPrompt(structure) }], budget);
   const parsed = extractJson(text);
   throwIfError(parsed);
   const raw = Array.isArray(parsed) ? parsed
     : (parsed && Array.isArray(parsed.constraints) ? parsed.constraints : null);
-  if (!raw) throw new Error('约束翻译结果无法解析');
+  if (!raw) throw parseError('约束翻译结果无法解析');
   const constraints = sanitizeConstraints(raw, structure.vertices);
-  if (constraints.length < 2) throw new Error('约束翻译有效约束太少');
+  if (constraints.length < 2) throw parseError('约束翻译有效约束太少');
   return constraints;
 }
 
 // 三步：提取结构 -> 翻译约束 -> 代码数值求解+验算
-async function recognizeThreeStep(env, structure) {
-  const constraints = await callConstraints(env, structure);
+async function recognizeThreeStep(env, structure, budget) {
+  const constraints = await callConstraints(env, structure, budget);
   const solved = solveConstraints(structure.vertices, constraints, structure.faces, structure.solid_type);
   const cleaned = cleanModel({ ...structure, vertices: solved.vertices });
   if (!cleaned || cleaned.vertices.length < structure.vertices.length) {
-    throw new Error('约束求解未覆盖全部顶点');
+    throw parseError('约束求解未覆盖全部顶点');
   }
   const note = '坐标由约束求解（' + solved.constraintCount + ' 条约束，最大误差 ' + solved.maxError.toFixed(3) + '）';
   cleaned.notes = cleaned.notes ? cleaned.notes + '；' + note : note;
@@ -1159,52 +1264,49 @@ async function recognizeThreeStep(env, structure) {
 }
 
 // 两步：提取结构 -> 文本模型解坐标 -> 合并清洗（三步失败时回退）
-async function recognizeTwoStep(env, structure) {
-  const vertices = await callSolve(env, structure);
+async function recognizeTwoStep(env, structure, budget) {
+  const vertices = await callSolve(env, structure, budget);
   const cleaned = cleanModel({ ...structure, vertices });
   // 坐标必须覆盖全部顶点标签，缺了说明求解不可靠，回退单步
   if (!cleaned || cleaned.vertices.length < structure.vertices.length) {
-    throw new Error('坐标求解未覆盖全部顶点');
+    throw parseError('坐标求解未覆盖全部顶点');
   }
   return cleaned;
 }
 
-// 免费模型高峰期会返回 429（访问量过大），自动换备用免费模型重试
-// 顺序：三步（约束求解）-> 两步（文本解坐标）-> 单步（视觉直接给坐标），逐级保底
+// 顺序：三步（约束求解）-> 两步（文本解坐标）-> 单步（视觉直接给坐标），逐级保底；
+// 但限流/超时/上游异常说明服务正忙，回退只会重复打同一批模型加重限流并拖超时，
+// 这类错误直接带 code 返回；只有解析/求解类失败才回退，且回退前查剩余预算。
 async function recognize(env, imageDataUrl) {
-  const models = [env.AI_MODEL || 'glm-4.6v-flash', 'glm-4.1v-thinking-flash', 'glm-4v-flash', 'glm-4.6v-flash'];
+  const budget = makeBudget(env);
+  const isServiceBusy = e => e && (e.code === 'RATE_LIMITED' || e.code === 'TIMEOUT' || e.code === 'UPSTREAM');
   let structure = null;
   try {
-    structure = await extractStructure(env, imageDataUrl, models);
+    structure = await extractStructure(env, imageDataUrl, budget);
   } catch (e) {
-    if (e.userError) throw e;
-    // 提取失败直接走单步保底
+    if (e.userError || isServiceBusy(e)) throw e;
+    // 结构解析失败才走单步保底
   }
   if (structure) {
     try {
-      return await recognizeThreeStep(env, structure);
+      return await recognizeThreeStep(env, structure, budget);
     } catch (e) {
-      if (e.userError) throw e;
-      // 三步失败回退两步
+      if (e.userError || isServiceBusy(e)) throw e;
+      // 三步解析/求解失败回退两步
     }
-    try {
-      return await recognizeTwoStep(env, structure);
-    } catch (e) {
-      if (e.userError) throw e;
-      // 两步失败回退单步
-    }
-  }
-  let lastErr;
-  for (const model of models) {
-    try {
-      return await callModel(env, imageDataUrl, model);
-    } catch (e) {
-      lastErr = e;
-      if (e.userError) throw e;
-      await new Promise(r => setTimeout(r, 1500));
+    if (budget.remaining() > 20000) {
+      try {
+        return await recognizeTwoStep(env, structure, budget);
+      } catch (e) {
+        if (e.userError || isServiceBusy(e)) throw e;
+        // 两步失败回退单步
+      }
     }
   }
-  throw new Error('免费识图模型当前访问量过大，请等一两分钟再点一次识别。（' + (lastErr && lastErr.message ? lastErr.message.slice(0, 120) : '') + '）');
+  if (budget.remaining() <= 5000) {
+    throw codedError('TIMEOUT', '识别总时间预算已用完');
+  }
+  return withVisionModels(env, budget, model => callModel(env, imageDataUrl, model, budget));
 }
 
 function jsonResponse(status, obj) {
@@ -1257,12 +1359,21 @@ export async function onRequestPost(context) {
     const remaining = consumeLimit(env, ip);
     return jsonResponse(200, { ok: true, model, remaining_today: remaining });
   } catch (e) {
-    return jsonResponse(e.userError ? 422 : 502, {
-      ok: false,
-      message: e.message || '识别失败，请稍后再试'
-    });
+    const code = e.code || (e.userError ? 'NOT_GEOMETRY' : 'UPSTREAM');
+    const status = e.userError ? 422
+      : code === 'RATE_LIMITED' ? 429
+      : code === 'TIMEOUT' ? 504
+      : 502;
+    const message = code === 'RATE_LIMITED'
+      ? '免费识图模型当前访问量过大，已自动重试仍忙。请等一分钟再点一次识别。'
+      : code === 'TIMEOUT'
+        ? '识别超时：模型响应太慢，已自动重试。请稍后再试，或把图片裁小、拍清晰一点再上传。'
+        : code === 'UPSTREAM'
+          ? '识图服务暂时异常，已自动重试。请稍后再试。'
+          : (e.message || '识别失败，请稍后再试');
+    return jsonResponse(status, { ok: false, code, message });
   }
 }
 
 // 仅供本地测试
-export const _internals = { extractJson, cleanModel, parseAuxEdges, recognize, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors, templateConstraints, mergeConstraints, degeneracyInfo, constraintResiduals, lmOptimize };
+export const _internals = { extractJson, cleanModel, parseAuxEdges, recognize, callChat, callChatRetry, backoffDelay, makeBudget, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors, templateConstraints, mergeConstraints, degeneracyInfo, constraintResiduals, lmOptimize };
