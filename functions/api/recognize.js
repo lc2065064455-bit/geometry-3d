@@ -167,7 +167,7 @@ async function callModel(env, imageDataUrl, model) {
 
 // 免费模型高峰期会返回 429（访问量过大），自动换备用免费模型重试
 async function recognize(env, imageDataUrl) {
-  const models = [env.AI_MODEL || 'glm-4.6v-flash', 'glm-4v-flash'];
+  const models = [env.AI_MODEL || 'glm-4.6v-flash', 'glm-4.1v-thinking-flash', 'glm-4v-flash', 'glm-4.6v-flash'];
   let lastErr;
   for (const model of models) {
     try {
