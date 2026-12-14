@@ -108,13 +108,23 @@ function buildConstraintPrompt(structure) {
     '- {"type":"coplanar","points":["A","B","C","D"]} 表示这些点共面（底面一定要加）',
     '- {"type":"vertical","a":"P","b":"A"} 表示 P 在 A 正上方（PA 垂直底面且 A 在底面时用这个）',
     '- {"type":"equal_distance","p":"P","points":["B","C","D"]} 表示 PB=PC=PD',
+    '- {"type":"angle","a":"A","b":"P","c":"B","value":60} 表示 ∠APB=60°（b 为角的顶点，value 是度数）',
+    '- {"type":"angle_between_planes","plane1":["P","A","D"],"plane2":["P","B","C"],"value":60} 表示平面 PAD 与平面 PBC 所成锐二面角为 60°（plane 数组按顺序列平面上的点，至少 3 个；题目给余弦值时先换算成角度，如 cos=0.5 写 value:60；钝二面角写钝角数值）',
+    '- {"type":"line_plane_angle","line":["P","A"],"plane":["A","B","C"],"value":60} 表示直线 PA 与平面 ABC 所成角为 60°（如“PA 与底面所成角 60°”；线面角在 0~90° 之间）',
+    '- {"type":"height","point":"P","plane":["A","B","C","D"],"value":3} 表示点 P 到平面 ABCD 的距离为 3（棱锥的高、棱台的高都用这个，不要用斜棱长代替）',
+    '- {"type":"division","p":"E","a":"P","b":"C","ratio":0.5} 表示 E 在 PC 上且 PE:EC=0.5（ratio 统一定义为 AP/PB，即 p 到 a 的距离除以 p 到 b 的距离；PE:EC=1:2 写 ratio:0.5，PE=2EC 写 ratio:2，中点写 ratio:1 或用 midpoint）',
+    '- {"type":"point_on_segment","p":"E","a":"A","b":"B"} 表示 E 在线段 AB 上（截面点、动点在棱上用这个，再配合 distance/division 定位置）',
+    '- {"type":"point_on_plane","p":"E","plane":["A","B","C"]} 表示 E 在平面 ABC 上（截面点、动点在面上用这个）',
+    '球：球心 O、半径 R 时，对每个球面点 X 加 distance O-X=R；球内接正方体再加正方体棱长约束和球心为体对角线中点 midpoint。',
     '完整示例：四棱锥 P-ABCD，底面 ABCD 为直角梯形，AB//CD，AB⊥BC，AB=2CD=2BC，O 为 BD 中点，BD=4，PB=PC=PD=√5，应翻译为：',
     '{"constraints":[{"type":"parallel","a":"A","b":"B","c":"C","d":"D"},{"type":"perpendicular","a":"A","b":"B","c":"B","d":"C"},{"type":"ratio","a":"A","b":"B","c":"C","d":"D","value":2},{"type":"ratio","a":"A","b":"B","c":"B","d":"C","value":2},{"type":"midpoint","p":"O","a":"B","b":"D"},{"type":"distance","a":"B","b":"D","value":4},{"type":"distance","a":"P","b":"B","value":2.236},{"type":"equal_distance","p":"P","points":["B","C","D"]},{"type":"coplanar","points":["A","B","C","D"]}]}',
+    '完整示例2：正三棱柱 ABC-A1B1C1 的所有棱长都为 2，D 为 CC1 的中点，应翻译为：底面三边 AB/BC/CA 各 distance=2，顶面三边 A1B1/B1C1/C1A1 各 distance=2，侧棱 AA1/BB1/CC1 各 distance=2 且各加 vertical（AA1 在 A 正上方、BB1 在 B 正上方、CC1 在 C 正上方），侧棱与底面垂直（如 AA1⊥AB、AA1⊥AC），D 为 CC1 中点加 midpoint，底面 ABC 与顶面 A1B1C1 各加 coplanar。“所有棱长都为 2”必须拆成每条棱一条 distance，不能只写一条。',
     '要求：',
     '1. 已知条件一条不漏地翻译：每个长度、比例、平行、垂直、中点、等长、共面都要有对应约束；复合条件拆开（如 AB=2CD=2BC 拆成两个 ratio；PB=PC=PD=√5 拆成一个 distance 加一个 equal_distance）。',
     '2. 图形形状隐含的约束也要补：正方体/长方体补相邻棱垂直和棱长比例；矩形/正方形底面补对边平行、邻边垂直；正棱锥补顶点到各底面顶点等距；直棱柱/正方体每条侧棱都补 vertical，并补侧棱等长 ratio；底面各点补 coplanar。',
     '3. 数值一律用小数（√2≈1.414，√3≈1.732，√5≈2.236）。没有给出的长度不要编造，用 ratio 表达比例即可。',
-    '4. 只用上面出现过的顶点标签，不要发明新点。'
+    '4. 只用上面出现过的顶点标签，不要发明新点。圆台/圆锥的母线是倾斜的，不要给母线加 vertical 或与轴 parallel；斜棱柱侧棱倾斜，只加 parallel 和等长，不要加 vertical。',
+    '5. 角度条件不要丢、不要转成猜测的距离：普通角用 angle，二面角用 angle_between_planes，线面角用 line_plane_angle，高用 height，分点比例用 division，点在棱上/面上用 point_on_segment/point_on_plane。折叠问题把折痕两侧平面夹角写 angle_between_planes；截面问题把截面点写 point_on_segment 并补截面各点 coplanar。'
   ].join('\n');
 }
 
@@ -225,18 +235,83 @@ function sanitizeConstraints(raw, labels) {
         if (ok(c.p) && pts.length >= 2) out.push({ type: c.type, p: c.p, points: [...new Set(pts)] });
         break;
       }
+      case 'angle':
+        if (ok(c.a) && ok(c.b) && ok(c.c) && c.a !== c.b && c.c !== c.b
+          && Number.isFinite(v) && v > 0 && v < 180) {
+          out.push({ type: c.type, a: c.a, b: c.b, c: c.c, value: v });
+        }
+        break;
+      case 'angle_between_planes': {
+        const p1 = [...new Set((Array.isArray(c.plane1) ? c.plane1 : []).filter(ok))];
+        const p2 = [...new Set((Array.isArray(c.plane2) ? c.plane2 : []).filter(ok))];
+        if (p1.length >= 3 && p2.length >= 3 && Number.isFinite(v) && v > 0 && v < 180) {
+          out.push({ type: c.type, plane1: p1, plane2: p2, value: v });
+        }
+        break;
+      }
+      case 'line_plane_angle': {
+        const line = (Array.isArray(c.line) ? c.line : []).filter(ok);
+        const plane = [...new Set((Array.isArray(c.plane) ? c.plane : []).filter(ok))];
+        if (line.length >= 2 && line[0] !== line[1] && plane.length >= 3
+          && Number.isFinite(v) && v >= 0 && v <= 90) {
+          out.push({ type: c.type, line: line.slice(0, 2), plane, value: v });
+        }
+        break;
+      }
+      case 'height': {
+        const plane = [...new Set((Array.isArray(c.plane) ? c.plane : []).filter(ok))];
+        if (ok(c.point) && plane.length >= 3 && Number.isFinite(v) && v > 0) {
+          out.push({ type: c.type, point: c.point, plane, value: v });
+        }
+        break;
+      }
+      case 'division': {
+        const ratio = Number(c.ratio);
+        if (ok(c.p) && ok(c.a) && ok(c.b) && c.a !== c.b
+          && Number.isFinite(ratio) && ratio > 0) {
+          out.push({ type: c.type, p: c.p, a: c.a, b: c.b, ratio });
+        }
+        break;
+      }
+      case 'point_on_segment':
+        if (ok(c.p) && ok(c.a) && ok(c.b) && c.a !== c.b) {
+          out.push({ type: c.type, p: c.p, a: c.a, b: c.b });
+        }
+        break;
+      case 'point_on_plane': {
+        const plane = [...new Set((Array.isArray(c.plane) ? c.plane : []).filter(ok))];
+        if (ok(c.p) && plane.length >= 3) out.push({ type: c.type, p: c.p, plane });
+        break;
+      }
     }
   }
   return out;
 }
 
 // 残差向量：每条约束贡献若干残差，全部为 0 即完全满足
-function constraintResiduals(pos, idx, constraints, anchors) {
+function constraintResiduals(pos, idx, constraints, anchors, opts) {
   const P = l => pos[idx[l]];
   const sub = (u, v) => [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
   const norm = u => Math.hypot(u[0], u[1], u[2]);
   const dist = (a, b) => norm(sub(P(a), P(b)));
   const unit = (a, b) => { const u = sub(P(b), P(a)); const n = norm(u) || 1e-9; return [u[0] / n, u[1] / n, u[2] / n]; };
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  // 平面法向（Newell 法，对顶点顺序不敏感于起始点）；退化时返回零向量
+  const planeNormal = pts => {
+    const n = [0, 0, 0];
+    for (let i = 0; i < pts.length; i++) {
+      const p = P(pts[i]), q = P(pts[(i + 1) % pts.length]);
+      n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+      n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+      n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    const nn = norm(n);
+    return nn < 1e-12 ? [0, 0, 0] : [n[0] / nn, n[1] / nn, n[2] / nn];
+  };
+  const planeDist = (point, pts) => {
+    const n = planeNormal(pts);
+    return dot(sub(P(point), P(pts[0])), n);
+  };
   const r = [];
   for (const c of constraints) {
     switch (c.type) {
@@ -287,13 +362,51 @@ function constraintResiduals(pos, idx, constraints, anchors) {
         for (const d of ds) r.push(2 * (d - avg) / Math.max(1, avg));
         break;
       }
+      case 'angle': {
+        const cos = dot(unit(c.b, c.a), unit(c.b, c.c));
+        r.push(2 * (cos - Math.cos(c.value * Math.PI / 180)));
+        break;
+      }
+      case 'angle_between_planes': {
+        // 平面夹角取锐角/补角等价：用法向 cos 绝对值与目标 cos 绝对值比
+        const cos = Math.abs(dot(planeNormal(c.plane1), planeNormal(c.plane2)));
+        r.push(2 * (cos - Math.abs(Math.cos(c.value * Math.PI / 180))));
+        break;
+      }
+      case 'line_plane_angle': {
+        // sin(线面角) = |线方向 · 平面法向|
+        const s = Math.abs(dot(unit(c.line[0], c.line[1]), planeNormal(c.plane)));
+        r.push(2 * (s - Math.sin(c.value * Math.PI / 180)));
+        break;
+      }
+      case 'height':
+        r.push(3 * (Math.abs(planeDist(c.point, c.plane)) - c.value) / Math.max(1, c.value));
+        break;
+      case 'division': {
+        // AP:PB = ratio => P = (A + ratio*B) / (1 + ratio)
+        const p = P(c.p), a = P(c.a), b = P(c.b), t = c.ratio / (1 + c.ratio);
+        for (let k = 0; k < 3; k++) r.push(3 * (p[k] - (a[k] + t * (b[k] - a[k]))));
+        break;
+      }
+      case 'point_on_segment': {
+        const p = P(c.p), a = P(c.a), ab = sub(P(c.b), a);
+        const len2 = dot(ab, ab) || 1e-12;
+        let t = dot(sub(p, a), ab) / len2;
+        t = Math.min(1, Math.max(0, t));
+        for (let k = 0; k < 3; k++) r.push(3 * (p[k] - (a[k] + t * ab[k])));
+        break;
+      }
+      case 'point_on_plane':
+        r.push(2 * planeDist(c.p, c.plane));
+        break;
     }
   }
   // 锚点：固定刚体自由度（平移+旋转），防漂移
   if (anchors) {
     const [a0, a1, a2] = anchors;
     if (a0) { const p = P(a0); r.push(10 * p[0], 10 * p[1], 10 * p[2]); }
-    if (a1) { const p = P(a1); r.push(10 * p[1], 10 * p[2]); }
+    // a1 只锚 z=0，不锚 y：把第二个底面点强压到 x 轴会让多边形相邻顶点塌缩重合
+    if (a1) { const p = P(a1); r.push(10 * p[2]); }
     if (a2) { const p = P(a2); r.push(10 * p[2]); }
   }
   // 弱尺度正则：无绝对长度时防止整体缩成一点
@@ -309,6 +422,12 @@ function constraintResiduals(pos, idx, constraints, anchors) {
   }
   // 弱偏好 z>=0：避免整体镜像到基面下方
   for (const l of labels) r.push(0.2 * Math.max(0, -P(l)[2]));
+  // 高度奖励（防塌缩重解时启用）：z 跨度不足目标值时惩罚
+  if (opts && opts.heightWeight) {
+    const zs = labels.map(l => P(l)[2]);
+    const zSpan = Math.max(...zs) - Math.min(...zs);
+    r.push(opts.heightWeight * Math.max(0, (opts.heightTarget || 1) - zSpan));
+  }
   // 弱排斥：防止不同顶点重合塌缩
   for (let i = 0; i < labels.length; i++) {
     for (let j = i + 1; j < labels.length; j++) {
@@ -326,6 +445,19 @@ function constraintErrors(pos, idx, constraints) {
   const norm = u => Math.hypot(u[0], u[1], u[2]);
   const dist = (a, b) => norm(sub(P(a), P(b)));
   const unit = (a, b) => { const u = sub(P(b), P(a)); const n = norm(u) || 1e-9; return [u[0] / n, u[1] / n, u[2] / n]; };
+  const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const planeNormal = pts => {
+    const n = [0, 0, 0];
+    for (let i = 0; i < pts.length; i++) {
+      const p = P(pts[i]), q = P(pts[(i + 1) % pts.length]);
+      n[0] += (p[1] - q[1]) * (p[2] + q[2]);
+      n[1] += (p[2] - q[2]) * (p[0] + q[0]);
+      n[2] += (p[0] - q[0]) * (p[1] + q[1]);
+    }
+    const nn = norm(n);
+    return nn < 1e-12 ? [0, 0, 0] : [n[0] / nn, n[1] / nn, n[2] / nn];
+  };
+  const planeDist = (point, pts) => dot(sub(P(point), P(pts[0])), planeNormal(pts));
   return constraints.map(c => {
     switch (c.type) {
       case 'distance': return Math.abs(dist(c.a, c.b) - c.value);
@@ -362,6 +494,31 @@ function constraintErrors(pos, idx, constraints) {
         const ds = c.points.map(pt => dist(c.p, pt));
         return Math.max(...ds) - Math.min(...ds);
       }
+      // 角度类误差用 cos/sin 差（无量纲，与 perpendicular 的 cos 误差同口径）
+      case 'angle':
+        return Math.abs(dot(unit(c.b, c.a), unit(c.b, c.c)) - Math.cos(c.value * Math.PI / 180));
+      case 'angle_between_planes':
+        return Math.abs(Math.abs(dot(planeNormal(c.plane1), planeNormal(c.plane2)))
+          - Math.abs(Math.cos(c.value * Math.PI / 180)));
+      case 'line_plane_angle':
+        return Math.abs(Math.abs(dot(unit(c.line[0], c.line[1]), planeNormal(c.plane)))
+          - Math.sin(c.value * Math.PI / 180));
+      case 'height':
+        return Math.abs(Math.abs(planeDist(c.point, c.plane)) - c.value);
+      case 'division': {
+        const p = P(c.p), a = P(c.a), b = P(c.b), t = c.ratio / (1 + c.ratio);
+        return norm([p[0] - (a[0] + t * (b[0] - a[0])),
+          p[1] - (a[1] + t * (b[1] - a[1])), p[2] - (a[2] + t * (b[2] - a[2]))]);
+      }
+      case 'point_on_segment': {
+        const p = P(c.p), a = P(c.a), ab = sub(P(c.b), a);
+        const len2 = dot(ab, ab) || 1e-12;
+        let t = dot(sub(p, a), ab) / len2;
+        t = Math.min(1, Math.max(0, t));
+        return norm([p[0] - (a[0] + t * ab[0]), p[1] - (a[1] + t * ab[1]), p[2] - (a[2] + t * ab[2])]);
+      }
+      case 'point_on_plane':
+        return Math.abs(planeDist(c.p, c.plane));
       default: return 0;
     }
   });
@@ -385,15 +542,16 @@ function solveLinear(A, b) {
 }
 
 // LM 优化单次运行
-function lmOptimize(labels, idx, constraints, anchors, init) {
+function lmOptimize(labels, idx, constraints, anchors, init, opts) {
   const nVar = labels.length * 3;
   let x = init.flat();
   const unpack = v => labels.map((_, i) => [v[i * 3], v[i * 3 + 1], v[i * 3 + 2]]);
-  const residuals = v => constraintResiduals(unpack(v), idx, constraints, anchors);
+  const residuals = v => constraintResiduals(unpack(v), idx, constraints, anchors, opts);
   let r = residuals(x);
   let cost = r.reduce((s, v) => s + v * v, 0);
   let lambda = 1e-3;
-  for (let iter = 0; iter < 300 && cost > 1e-14; iter++) {
+  const maxIter = nVar > 42 ? 150 : 300;
+  for (let iter = 0; iter < maxIter && cost > 1e-14; iter++) {
     // 数值雅可比
     const J = r.map(() => new Array(nVar).fill(0));
     for (let j = 0; j < nVar; j++) {
@@ -434,15 +592,178 @@ function lmOptimize(labels, idx, constraints, anchors, init) {
   return { pos: unpack(x), cost };
 }
 
+
+// ---------- 形状模板约束（代码自动补，不依赖文本模型） ----------
+// 文本模型常漏侧棱垂直/等高等隐含约束，缺了求解器会找到压扁的退化解
+// （棱长都满足但模型成平面）。这里按顶点命名和图形类型确定性补全。
+function templateConstraints(labels, faces, solidType) {
+  const labelSet = new Set(labels);
+  const out = [];
+  const type = String(solidType || '');
+  // 配对：A1<->A、B1<->B 等（也兼容 A' 写法；下标 2 等仅棱柱/正方体类认，
+  // 避免把辅助点 E2 之类误配对；圆柱多边形近似 A1..A8 的基名 A 不存在，不会误配）
+  const pairs = [];
+  for (const l of labels) {
+    const m = l.match(/^(.+?)([0-9]+|')$/);
+    if (!m || !labelSet.has(m[1])) continue;
+    const suffix = m[2];
+    if (suffix !== '1' && suffix !== "'" && !/棱柱|正方体|长方体|圆柱|圆台/.test(type)) continue;
+    pairs.push({ base: m[1], top: l });
+  }
+  const baseLabels = pairs.map(p => p.base);
+  const topLabels = pairs.map(p => p.top);
+  const isOblique = type.includes('斜');
+  const isFrustum = type.includes('棱台') || type.includes('圆台');
+  // 配对点：直棱柱/正方体 vertical（在正上方）；斜棱柱侧棱倾斜只加平行；
+  // 棱台上下底大小不同，配对点不可能竖直对齐，加 vertical 会让约束矛盾
+  for (const pr of pairs) {
+    if (!isOblique && !isFrustum) out.push({ type: 'vertical', a: pr.top, b: pr.base });
+  }
+  if (isFrustum && pairs.length >= 3) {
+    out.unshift({ type: 'coplanar', points: [...topLabels] });
+    out.unshift({ type: 'coplanar', points: [...baseLabels] });
+    // 上下底对应边平行
+    for (let i = 0; i < pairs.length; i++) {
+      const j = (i + 1) % pairs.length;
+      out.push({ type: 'parallel', a: pairs[i].base, b: pairs[j].base, c: pairs[i].top, d: pairs[j].top });
+    }
+  }
+  if (isOblique) {
+    for (let i = 1; i < pairs.length; i++) {
+      out.push({ type: 'parallel', a: pairs[0].base, b: pairs[0].top, c: pairs[i].base, d: pairs[i].top });
+    }
+  }
+  for (let i = 1; i < pairs.length; i++) {
+    out.push({ type: 'ratio', a: pairs[i].base, b: pairs[i].top, c: pairs[0].base, d: pairs[0].top, value: 1 });
+  }
+  const isPrism = type.includes('棱柱') || (type.includes('组合') && pairs.length >= 3);
+  const isCubeLike = type.includes('正方体') || type.includes('长方体');
+  if ((isPrism || isCubeLike) && pairs.length >= 3) {
+    // 底面/顶面共面（放最前面，求解器据此选锚点底面，避免锚到侧面）
+    out.unshift({ type: 'coplanar', points: [...topLabels] });
+    out.unshift({ type: 'coplanar', points: [...baseLabels] });
+    // 侧棱垂直底面：每条侧棱垂直于底面内过其足点的两条边（斜棱柱除外）
+    for (const pr of isOblique ? [] : pairs) {
+      const others = baseLabels.filter(l => l !== pr.base).slice(0, 2);
+      for (const o of others) {
+        out.push({ type: 'perpendicular', a: pr.base, b: pr.top, c: pr.base, d: o });
+      }
+    }
+  }
+  if (isCubeLike) {
+    // 每个面相邻边垂直（用面顶点顺序，不用 edges 以免误伤对角辅助线）
+    for (const f of Array.isArray(faces) ? faces : []) {
+      const pts = (Array.isArray(f) ? f : []).filter(l => labelSet.has(l));
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length], c = pts[(i + 2) % pts.length];
+        if (a !== b && b !== c) out.push({ type: 'perpendicular', a, b, c: b, d: c });
+      }
+    }
+  }
+  if (type.includes('棱锥')) {
+    // 底面共面：取顶点数最多的面为底面
+    let baseFace = null;
+    for (const f of Array.isArray(faces) ? faces : []) {
+      const pts = (Array.isArray(f) ? f : []).filter(l => labelSet.has(l));
+      if (pts.length >= 3 && (!baseFace || pts.length > baseFace.length)) baseFace = pts;
+    }
+    if (baseFace) out.unshift({ type: 'coplanar', points: [...new Set(baseFace)] });
+  }
+  return out;
+}
+
+function constraintKey(c) {
+  const pts = c.points ? [...c.points].sort().join(',') : '';
+  const plane = c.plane ? [...c.plane].sort().join(',') : '';
+  const plane1 = c.plane1 ? [...c.plane1].sort().join(',') : '';
+  const plane2 = c.plane2 ? [...c.plane2].sort().join(',') : '';
+  const line = c.line ? [...c.line].sort().join(',') : '';
+  return [c.type, c.a || '', c.b || '', c.c || '', c.d || '', c.p || '', c.point || '',
+    pts, plane, plane1, plane2, line,
+    c.value !== undefined ? Number(c.value).toFixed(6) : '',
+    c.ratio !== undefined ? Number(c.ratio).toFixed(6) : ''].join('|');
+}
+function mergeConstraints(primary, extra) {
+  const seen = new Set();
+  const out = [];
+  for (const c of [...primary, ...extra]) {
+    const k = constraintKey(c);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(c);
+  }
+  return out;
+}
+
+// 防塌缩：z 跨度相对 xy 跨度过小，或点集近共面（协方差最小特征值近零）判退化
+function degeneracyInfo(pos) {
+  const spans = [0, 1, 2].map(k => {
+    const vs = pos.map(p => p[k]);
+    return Math.max(...vs) - Math.min(...vs);
+  });
+  const xySpan = Math.max(spans[0], spans[1], 1e-9);
+  const zRatio = spans[2] / xySpan;
+  // 协方差矩阵最小特征值（Jacobi 迭代），近零说明所有点近共面
+  const n = pos.length;
+  const mean = [0, 1, 2].map(k => pos.reduce((s2, p) => s2 + p[k], 0) / n);
+  const cov = [[0,0,0],[0,0,0],[0,0,0]];
+  for (const p of pos) {
+    const d = [p[0]-mean[0], p[1]-mean[1], p[2]-mean[2]];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) cov[i][j] += d[i] * d[j] / n;
+  }
+  const a = cov.map(r => [...r]);
+  for (let sweep = 0; sweep < 30; sweep++) {
+    let off = 0;
+    for (const [i, j] of [[0,1],[0,2],[1,2]]) {
+      off += Math.abs(a[i][j]);
+      if (Math.abs(a[i][j]) < 1e-14) continue;
+      const theta = 0.5 * Math.atan2(2 * a[i][j], a[j][j] - a[i][i]);
+      const c = Math.cos(theta), sn = Math.sin(theta);
+      for (let k = 0; k < 3; k++) {
+        const aik = a[i][k], ajk = a[j][k];
+        a[i][k] = c * aik - sn * ajk;
+        a[j][k] = sn * aik + c * ajk;
+      }
+      for (let k = 0; k < 3; k++) {
+        const aki = a[k][i], akj = a[k][j];
+        a[k][i] = c * aki - sn * akj;
+        a[k][j] = sn * aki + c * akj;
+      }
+    }
+    if (off < 1e-14) break;
+  }
+  const eig = [a[0][0], a[1][1], a[2][2]].sort((x, y) => x - y);
+  const flatRatio = eig[2] > 1e-12 ? Math.sqrt(Math.max(0, eig[0]) / eig[2]) : 0;
+  // 阈值取近零：塌缩解 z 跨度≈0；合法扁图形（高0.3底4，zRatio≈0.075）不能误杀
+  return { spans, zRatio, flatRatio, degenerate: zRatio < 0.02 || flatRatio < 0.01 };
+}
+
 // 约束求解入口：多起点，选残差最小；返回 {vertices, maxError, constraintCount} 或抛错
-function solveConstraints(labels, constraints, faces) {
+function solveConstraints(labels, constraints, faces, solidType, _normalized) {
   if (!labels || labels.length < 3) throw new Error('顶点不足，无法约束求解');
   if (!constraints || constraints.length < 2) throw new Error('约束太少，无法约束求解');
+  // 尺度归一化：棱长 100 或 0.01 时锚点/正则权重失衡，先缩放到 ~1 求解再放大
+  if (!_normalized) {
+    const dv = constraints.filter(c => c.type === 'distance' || c.type === 'height').map(c => c.value);
+    const s = dv.length ? Math.max(...dv) : 1;
+    if (s > 10 || s < 0.1) {
+      const scaled = constraints.map(c => (c.type === 'distance' || c.type === 'height')
+        ? { ...c, value: c.value / s } : c);
+      const res = solveConstraints(labels, scaled, faces, solidType, true);
+      return {
+        vertices: res.vertices.map(v => ({ label: v.label, x: v.x * s, y: v.y * s, z: v.z * s })),
+        maxError: res.maxError * s,
+        constraintCount: res.constraintCount
+      };
+    }
+  }
   const idx = {};
   labels.forEach((l, i) => { idx[l] = i; });
 
+  // 形状模板约束自动补全并与翻译约束合并去重（模板在前，底面共面优先作锚点）
+  const merged = mergeConstraints(templateConstraints(labels, faces, solidType), constraints);
   // 面共面自动补约束（四边形面必须共面）
-  const all = [...constraints];
+  const all = [...merged];
   for (const f of Array.isArray(faces) ? faces : []) {
     const pts = (Array.isArray(f) ? f : []).filter(l => idx[l] !== undefined);
     if (pts.length >= 4) all.push({ type: 'coplanar', points: [...new Set(pts)] });
@@ -450,7 +771,17 @@ function solveConstraints(labels, constraints, faces) {
 
   // 锚点选择：优先共面（底面）前三点；有 vertical 时锚其足点
   let base = null;
-  const cop = all.find(c => c.type === 'coplanar');
+  // 锚点底面优先选点数最多的共面组（圆柱底面 8 点 vs 侧面 4 点），
+  // 同点数时优先不含配对顶点的组（真底面），避免锚到侧面导致压扁；
+  // 注意 A2/B3 这类标签不以 1 结尾，旧规则会把圆柱侧面误选为底面
+  // 只在模板/翻译约束里选（merged），不看面自动补的共面：
+  // 三棱柱侧面 4 点比底面 3 点多，看全部会误选侧面
+  const copGroupsAll = merged.filter(c => c.type === 'coplanar');
+  const maxCopPts = copGroupsAll.length ? Math.max(...copGroupsAll.map(c => c.points.length)) : 0;
+  const cop = copGroupsAll.find(c => c.points.length === maxCopPts
+      && c.points.every(l => !/(1|')$/.test(l)))
+    || copGroupsAll.find(c => c.points.length === maxCopPts)
+    || copGroupsAll[0];
   if (cop) base = cop.points.slice(0, 3);
   else {
     const face = (Array.isArray(faces) ? faces : []).find(f => Array.isArray(f) && f.length >= 3);
@@ -460,10 +791,25 @@ function solveConstraints(labels, constraints, faces) {
   if (vert && base.includes(vert.b)) {
     base = [vert.b, ...base.filter(l => l !== vert.b)].slice(0, 3);
   }
-  const anchors = base;
+  // 圆心类点（O 或与底面多点等距）作原点锚点：锚圆周点会把圆心挤偏导致塌缩
+  let anchors = base;
+  // 只有与底面共面（在底面共面组里）的圆心才能作原点锚点；
+  // 组合体顶面中心、球心等不在底面内，锚到原点会与底面 z=0 矛盾把模型压扁
+  const baseGroup = cop ? cop.points : base;
+  // 圆柱/圆台/圆锥的底面圆心 O 不在底面共面组名单里，但它与底面多点有
+  // 半径距离约束、且是 vertical 的足点，这种 O 在底面内，可作原点锚点；
+  // 组合体顶面中心 O 与底面点无距离约束、球心 O 无 vertical，都排除
+  const center = labels.find(l => l === 'O' && baseGroup.includes(l))
+    || labels.find(l => l === 'O'
+      && all.some(c => c.type === 'vertical' && c.b === l)
+      && all.filter(c => c.type === 'distance'
+        && ((c.a === l && baseGroup.includes(c.b)) || (c.b === l && baseGroup.includes(c.a)))).length >= 3)
+    || labels.find(l => baseGroup.includes(l)
+      && all.filter(c => c.type === 'distance' && (c.a === l || c.b === l)).length >= 4);
+  if (center && center !== base[0]) anchors = [center, base[0], base[1]];
 
   // 尺度估计
-  const distVals = all.filter(c => c.type === 'distance').map(c => c.value);
+  const distVals = all.filter(c => c.type === 'distance' || c.type === 'height').map(c => c.value);
   const scale = distVals.length ? Math.max(...distVals) : 3;
 
   // 确定性伪随机，多起点
@@ -471,36 +817,118 @@ function solveConstraints(labels, constraints, faces) {
   const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
   const baseSet = new Set(base);
   const starts = [];
-  // 起点1：底面点排布在 z=0 圆周，其余点抬高
-  starts.push(labels.map((l, i) => baseSet.has(l)
-    ? [scale * Math.cos(i * 2.1), scale * Math.sin(i * 2.1), 0]
-    : [scale * 0.3 * Math.cos(i * 1.7), scale * 0.3 * Math.sin(i * 1.7), scale * 0.6]));
-  for (let s = 0; s < 7; s++) {
+  // 起点1（结构化）：共面组（底面/顶面多边形）按顺序排圆周，vertical 配对同 xy 抬高，
+  // 其余点居中抬高。圆柱/圆台多边形近似靠这个起点接近真解，随机起点很难收敛。
+  {
+    const initPos = {};
+    const copGroups = all.filter(c => c.type === 'coplanar').map(c => c.points);
+    let level = 0;
+    for (const group of copGroups) {
+      const fresh = group.filter(l => !initPos[l]);
+      if (fresh.length < 3) continue;
+      // 半径估计：组内边长约束优先（正多边形边长 s => 半径 s/(2sin(π/n))，
+      // 正方形底边 2 时半径 1.414，比拍脑袋的 scale*0.45 接近真解得多）
+      let rad = scale * 0.45;
+      const innerDist = all.filter(c => c.type === 'distance'
+        && group.includes(c.a) && group.includes(c.b)).map(c => c.value);
+      if (innerDist.length) {
+        rad = Math.min(...innerDist) / (2 * Math.sin(Math.PI / Math.max(3, fresh.length)));
+      }
+      if (!innerDist.length) {
+        // 组内无边长时用组外圆心到圆周的距离作半径（圆柱/圆锥）
+        for (const c of all) {
+          if (c.type !== 'distance') continue;
+          const inGroup = group.includes(c.a) ? c.a : (group.includes(c.b) ? c.b : null);
+          const other = inGroup === c.a ? c.b : c.a;
+          if (inGroup && !group.includes(other)) { rad = c.value; break; }
+        }
+      }
+      fresh.forEach((l, i) => {
+        const ang = (i / fresh.length) * Math.PI * 2;
+        initPos[l] = [rad * Math.cos(ang), rad * Math.sin(ang), level * scale * 0.8];
+      });
+      level++;
+    }
+    // 圆心类点：与某共面组多点有距离约束的组外点，放该组重心
+    for (const l of labels) {
+      if (initPos[l]) continue;
+      for (const group of copGroups) {
+        const linked = all.filter(c => c.type === 'distance'
+          && ((c.a === l && group.includes(c.b)) || (c.b === l && group.includes(c.a)))).length;
+        if (linked >= 3 && group.every(g => initPos[g])) {
+          initPos[l] = [0, 1, 2].map(k => group.reduce((s, g) => s + initPos[g][k], 0) / group.length);
+          break;
+        }
+      }
+    }
+    for (const c of all.filter(c2 => c2.type === 'vertical')) {
+      if (initPos[c.b] && !initPos[c.a]) initPos[c.a] = [initPos[c.b][0], initPos[c.b][1], initPos[c.b][2] + scale * 0.6];
+      if (initPos[c.a] && !initPos[c.b]) initPos[c.b] = [initPos[c.a][0], initPos[c.a][1], Math.max(0, initPos[c.a][2] - scale * 0.6)];
+    }
+    starts.push(labels.map((l, i) => initPos[l]
+      || [scale * 0.3 * Math.cos(i * 1.7), scale * 0.3 * Math.sin(i * 1.7), scale * 0.6]));
+  }
+  // 多顶点时减少随机起点，防 Workers 超时（18 顶点数值雅可比很贵）
+  const nRandom = labels.length > 14 ? 2 : (labels.length > 12 ? 4 : 7);
+  for (let s = 0; s < nRandom; s++) {
     starts.push(labels.map(l => baseSet.has(l)
       ? [(rand() - 0.5) * scale * 1.6, (rand() - 0.5) * scale * 1.6, 0]
       : [(rand() - 0.5) * scale * 1.6, (rand() - 0.5) * scale * 1.6, rand() * scale * 0.9]));
   }
 
-  let best = null;
-  for (const init of starts) {
-    try {
-      const res = lmOptimize(labels, idx, all, anchors, init);
-      if (!best || res.cost < best.cost) best = res;
-      if (best.cost < 1e-12) break;
-    } catch (e) { /* 单个起点失败不影响其他 */ }
+  // 多起点求解：优先选非退化（不塌缩）解中残差最小者
+  const runStarts = (opts, extraStarts) => {
+    let bestOk = null, bestAny = null;
+    for (const init of [...starts, ...(extraStarts || [])]) {
+      try {
+        const res = lmOptimize(labels, idx, all, anchors, init, opts);
+        res.degen = degeneracyInfo(res.pos);
+        // 顶点重合也算退化：多起点里优先选不重合的解，而不是事后整单拒绝
+        let minPair = Infinity;
+        for (let i = 0; i < res.pos.length; i++) {
+          for (let j = i + 1; j < res.pos.length; j++) {
+            const a = res.pos[i], b = res.pos[j];
+            minPair = Math.min(minPair, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+          }
+        }
+        if (minPair < Math.min(0.05, scale * 0.02)) res.degen.degenerate = true;
+        if (!bestAny || res.cost < bestAny.cost) bestAny = res;
+        if (!res.degen.degenerate && (!bestOk || res.cost < bestOk.cost)) bestOk = res;
+        if (bestOk && bestOk.cost < 1e-12) break;
+      } catch (e) { /* 单个起点失败不影响其他 */ }
+    }
+    return { bestOk, bestAny };
+  };
+  let { bestOk, bestAny } = runStarts(null);
+  if (!bestOk) {
+    // 全部塌缩：加强 z 高度奖励、换一批抬高起点重解
+    const raised = [];
+    for (let s2 = 0; s2 < 6; s2++) {
+      raised.push(labels.map(l => baseSet.has(l)
+        ? [(rand() - 0.5) * scale * 1.6, (rand() - 0.5) * scale * 1.6, 0]
+        : [(rand() - 0.5) * scale * 1.2, (rand() - 0.5) * scale * 1.2, scale * (0.5 + rand() * 0.6)]));
+    }
+    const retry = runStarts({ heightWeight: 3, heightTarget: scale * 0.5 }, raised);
+    bestOk = retry.bestOk;
+    if (retry.bestAny && (!bestAny || retry.bestAny.cost < bestAny.cost)) bestAny = retry.bestAny;
   }
+  const best = bestOk || bestAny;
   if (!best) throw new Error('约束求解失败');
+  if (!bestOk) {
+    throw new Error('约束求解塌缩退化（z 跨度比 ' + best.degen.zRatio.toFixed(3) + '），判定不可靠');
+  }
 
-  const errors = constraintErrors(best.pos, idx, constraints);
+  const errors = constraintErrors(best.pos, idx, merged);
   const maxError = errors.length ? Math.max(...errors) : 0;
-  if (maxError > 0.08) {
+  // 误差阈值按尺度相对化：棱长 100 的题误差 0.5 仍是高精度，不能用绝对 0.08 误杀
+  if (maxError > Math.max(0.08, scale * 0.02)) {
     throw new Error('约束求解残差过大（最大误差 ' + maxError.toFixed(3) + '），判定不可靠');
   }
-  // 防塌缩检查：任意两顶点不能重合
+  // 防塌缩检查：任意两顶点不能重合（阈值随尺度，小尺度题不误杀）
   for (let i = 0; i < labels.length; i++) {
     for (let j = i + 1; j < labels.length; j++) {
       const a = best.pos[i], b = best.pos[j];
-      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 0.05) {
+      if (Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < Math.min(0.05, scale * 0.02)) {
         throw new Error('约束求解出现顶点重合，判定不可靠');
       }
     }
@@ -508,7 +936,7 @@ function solveConstraints(labels, constraints, faces) {
   return {
     vertices: labels.map((l, i) => ({ label: l, x: best.pos[i][0], y: best.pos[i][1], z: best.pos[i][2] })),
     maxError,
-    constraintCount: constraints.length
+    constraintCount: merged.length
   };
 }
 
@@ -635,7 +1063,7 @@ async function callConstraints(env, structure) {
 // 三步：提取结构 -> 翻译约束 -> 代码数值求解+验算
 async function recognizeThreeStep(env, structure) {
   const constraints = await callConstraints(env, structure);
-  const solved = solveConstraints(structure.vertices, constraints, structure.faces);
+  const solved = solveConstraints(structure.vertices, constraints, structure.faces, structure.solid_type);
   const cleaned = cleanModel({ ...structure, vertices: solved.vertices });
   if (!cleaned || cleaned.vertices.length < structure.vertices.length) {
     throw new Error('约束求解未覆盖全部顶点');
@@ -752,4 +1180,4 @@ export async function onRequestPost(context) {
 }
 
 // 仅供本地测试
-export const _internals = { extractJson, cleanModel, recognize, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors };
+export const _internals = { extractJson, cleanModel, recognize, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors, templateConstraints, mergeConstraints, degeneracyInfo, constraintResiduals, lmOptimize };
