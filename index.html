@@ -66,6 +66,12 @@
   .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
   .toolbar button { background: #eef2f7; color: var(--ink); border: 1px solid var(--border); padding: 8px 12px; font-size: 14px; border-radius: 999px; }
   .toolbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .rotateBar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .rotateBar button { min-height: 54px; padding: 12px 4px; font-size: 17px; font-weight: 600; background: var(--accent); color: #fff; border-radius: 12px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  .rotateBar button:active { filter: brightness(1.2); }
+  @media (max-width: 420px) { .rotateBar { grid-template-columns: repeat(2, 1fr); } }
+  #annoToolbar button[data-mode="delete"].active { background: #dc2626; border-color: #dc2626; }
+  button.delBtn { color: #b91c1c; }
   #annoHint { display: none; margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; font-size: 13.5px; }
   .annoRow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
   .annoRow .grow { flex: 1 1 auto; min-width: 140px; overflow-wrap: anywhere; }
@@ -116,12 +122,18 @@
       <section class="card">
         <h2>3D 模型</h2>
         <div id="canvasWrap"><canvas id="view"></canvas></div>
-        <p class="hint">拖动旋转 · 滚轮或双指缩放 · 手机上单指拖动即可</p>
+        <p class="hint">点下方大按钮转方向（长按连续转）· 也可单指/鼠标拖动自由旋转 · 滚轮或双指缩放</p>
         <div class="toolbar" id="viewToolbar">
           <button data-view="default" class="active">默认视角</button>
           <button data-view="top">俯视</button>
           <button data-view="front">正视</button>
           <button data-view="side">侧视</button>
+        </div>
+        <div class="rotateBar" id="rotateToolbar">
+          <button data-rotate="left" title="模型向左转 15°，长按连续转">◀ 左转</button>
+          <button data-rotate="right" title="模型向右转 15°，长按连续转">右转 ▶</button>
+          <button data-rotate="up" title="上仰 15°（看底面），长按连续转">▲ 上仰</button>
+          <button data-rotate="down" title="下俯 15°（看顶面），长按连续转">下俯 ▼</button>
         </div>
         <div class="toolbar" id="annoToolbar">
           <button data-mode="rotate" class="active">旋转</button>
@@ -131,6 +143,8 @@
           <button data-mode="angle">测角</button>
           <button data-mode="planeAngle">面面角</button>
           <button data-mode="linePlane">线面角</button>
+          <button data-mode="delete">删除</button>
+          <button id="undoBtn" title="恢复上一步删除">撤销</button>
         </div>
         <div id="annoHint"></div>
         <div class="controls">
@@ -175,8 +189,8 @@
         <p class="note">体积与表面积按当前顶点坐标计算（面三角化），是识别坐标下的估算值；请结合题干真实边长核对，不要直接当作答题结果。</p>
         <div class="tableScroll" style="margin-top:10px">
           <table>
-            <thead><tr><th>线段</th><th>类型</th><th>长度（坐标单位）</th></tr></thead>
-            <tbody id="edgeTable"><tr><td colspan="3" class="empty">暂无模型</td></tr></tbody>
+            <thead><tr><th>线段</th><th>类型</th><th>长度（坐标单位）</th><th>操作</th></tr></thead>
+            <tbody id="edgeTable"><tr><td colspan="4" class="empty">暂无模型</td></tr></tbody>
           </table>
         </div>
       </section>
@@ -185,8 +199,8 @@
         <h2>顶点坐标 <span class="sub">识别比例不对时，改完点「按新坐标重绘」</span></h2>
         <div class="tableScroll">
           <table>
-            <thead><tr><th>顶点</th><th>x</th><th>y</th><th>z（竖直）</th></tr></thead>
-            <tbody id="coordTable"><tr><td colspan="4" class="empty">暂无模型</td></tr></tbody>
+            <thead><tr><th>顶点</th><th>x</th><th>y</th><th>z（竖直）</th><th>操作</th></tr></thead>
+            <tbody id="coordTable"><tr><td colspan="5" class="empty">暂无模型</td></tr></tbody>
           </table>
         </div>
         <button class="ghost" id="applyCoords" style="margin-top:12px">按新坐标重绘</button>
@@ -366,6 +380,7 @@ function midpointOf(a, b) {
 
 /* ============ 状态与渲染 ============ */
 let model = null;
+let undoStack = [];
 let annoPoints = [];
 // 默认课本斜俯视：yaw≈-30°（绕竖直 z 轴）、pitch≈24°（俯角），
 // 能同时看到顶面和两个侧面，底面不被压扁，顶点在上方。
@@ -376,10 +391,56 @@ const VIEW_PRESETS = {
   front: { yaw: 0, pitch: 0.05 },
   side: { yaw: Math.PI / 2, pitch: 0.05 }
 };
-let yaw = DEFAULT_YAW, pitch = DEFAULT_PITCH, zoom = 1;
+let zoom = 1;
+// 无限制全方位旋转：用 3x3 姿态矩阵 rot 表示相机姿态，无任何角度钳制，
+// 可连续翻滚到任意方位（从底下看、倒过来都行）。
+// rot 三行依次是屏幕右 (u)、屏幕深 (depth，指向屏内)、屏幕上 (v)
+// 在模型坐标系中的方向；模型相对坐标 p 的视图坐标为 rot * p。
+function matFromYawPitch(yaw, pitch) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  return [
+    [cy, -sy, 0],
+    [sy * cp, cy * cp, -sp],
+    [sy * sp, cy * sp, cp]
+  ];
+}
+let rot = matFromYawPitch(DEFAULT_YAW, DEFAULT_PITCH);
+const ROTATE_STEP = Math.PI / 12; // 微调按钮每步 15°
+function matMul(A, B) {
+  return A.map(row => [0, 1, 2].map(j =>
+    row[0] * B[0][j] + row[1] * B[1][j] + row[2] * B[2][j]));
+}
+function orthonormalize(m) {
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return a.map(x => x / l); };
+  const r0 = norm(m[0]);
+  const d = m[1][0] * r0[0] + m[1][1] * r0[1] + m[1][2] * r0[2];
+  const r1 = norm([m[1][0] - d * r0[0], m[1][1] - d * r0[1], m[1][2] - d * r0[2]]);
+  const r2 = [
+    r0[1] * r1[2] - r0[2] * r1[1],
+    r0[2] * r1[0] - r0[0] * r1[2],
+    r0[0] * r1[1] - r0[1] * r1[0]
+  ];
+  return [r0, r1, r2];
+}
+// 绕屏幕竖轴转 dVert（正=正面往右）、绕屏幕横轴转 dHoriz（正=正面往下/上仰），
+// 增量矩阵左乘当前姿态，无钳制，可无限连续翻滚。
+function rotateScreen(dVert, dHoriz) {
+  if (dVert) {
+    const c = Math.cos(dVert), s = Math.sin(dVert);
+    rot = matMul([[c, -s, 0], [s, c, 0], [0, 0, 1]], rot);
+  }
+  if (dHoriz) {
+    const c = Math.cos(dHoriz), s = Math.sin(dHoriz);
+    rot = matMul([[1, 0, 0], [0, c, -s], [0, s, c]], rot);
+  }
+  rot = orthonormalize(rot);
+  document.querySelectorAll('#viewToolbar button[data-view]').forEach(b =>
+    b.classList.remove('active'));
+}
 function applyViewPreset(name) {
   const v = VIEW_PRESETS[name] || VIEW_PRESETS.default;
-  yaw = v.yaw; pitch = v.pitch; zoom = 1;
+  rot = matFromYawPitch(v.yaw, v.pitch); zoom = 1;
   document.querySelectorAll('#viewToolbar button').forEach(b =>
     b.classList.toggle('active', b.dataset.view === name));
 }
@@ -401,14 +462,11 @@ function computeView() {
   return { c, scale, w, h };
 }
 function projectPoint(v, view) {
-  const cy = Math.cos(yaw), sy = Math.sin(yaw);
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
   const x = v.x - view.c.x, y = v.y - view.c.y, z = v.z - view.c.z;
-  const x1 = x * cy - y * sy;
-  const y1 = x * sy + y * cy;
-  const y2 = y1 * cp - z * sp;
-  const z2 = y1 * sp + z * cp;
-  return { sx: view.w / 2 + x1 * view.scale, sy: view.h / 2 - z2 * view.scale, depth: y2 };
+  const u = rot[0][0] * x + rot[0][1] * y + rot[0][2] * z;
+  const depth = rot[1][0] * x + rot[1][1] * y + rot[1][2] * z;
+  const up = rot[2][0] * x + rot[2][1] * y + rot[2][2] * z;
+  return { sx: view.w / 2 + u * view.scale, sy: view.h / 2 - up * view.scale, depth };
 }
 function projectAll() {
   const map = {};
@@ -421,17 +479,17 @@ function projectAll() {
 function unprojectToBase(sx, sy) {
   const view = computeView();
   if (!view) return null;
-  const cy = Math.cos(yaw), syaw = Math.sin(yaw);
-  const cp = Math.cos(pitch), sp = Math.sin(pitch);
-  const x1 = (sx - view.w / 2) / view.scale;
-  const z2 = -(sy - view.h / 2) / view.scale;
+  const u = (sx - view.w / 2) / view.scale;
+  const up = -(sy - view.h / 2) / view.scale;
   const minZ = Math.min.apply(null, model.vertices.map(v => v.z));
   const zRel = minZ - view.c.z;
-  const y2 = Math.abs(sp) > 0.05 ? (z2 * cp - zRel) / sp : 0;
-  const y1 = y2 * cp + z2 * sp;
+  // rel = rot^T * [u, depth, up]，由 rel.z = zRel 解出 depth
+  const depth = Math.abs(rot[1][2]) > 0.05
+    ? (zRel - rot[0][2] * u - rot[2][2] * up) / rot[1][2] : 0;
+  const rel = [0, 1, 2].map(i => rot[0][i] * u + rot[1][i] * depth + rot[2][i] * up);
   return {
-    x: +(view.c.x + x1 * cy + y1 * syaw).toFixed(3),
-    y: +(view.c.y - x1 * syaw + y1 * cy).toFixed(3),
+    x: +(view.c.x + rel[0]).toFixed(3),
+    y: +(view.c.y + rel[1]).toFixed(3),
     z: +minZ.toFixed(3)
   };
 }
@@ -523,6 +581,7 @@ function fmt(x) { return Number.isFinite(x) ? x.toFixed(3).replace(/\.?0+$/, '')
 
 function setModel(m) {
   model = JSON.parse(JSON.stringify(m));
+  undoStack = [];
   applyViewPreset('default');
   clearAnnotations();
   document.getElementById('solidType').textContent = model.solid_type ? '· ' + model.solid_type : '';
@@ -544,12 +603,15 @@ function refreshPanels() {
   document.getElementById('statVerts').textContent = model.vertices.filter(v => !v.label.startsWith('_')).length;
   document.getElementById('statEdges').textContent = (model.edges || []).length;
 
-  document.getElementById('edgeTable').innerHTML = (model.edges || []).map(e => {
+  document.getElementById('edgeTable').innerHTML = (model.edges || []).map((e, i) => {
     const a = map[e.a], b = map[e.b];
     const len = a && b ? fmt(dist(a, b)) : '—';
     return '<tr><td>' + escapeHtml(e.a) + escapeHtml(e.b) + '</td><td>' +
-      (TYPE_NAME[e.type] || e.type) + '</td><td>' + len + '</td></tr>';
-  }).join('') || '<tr><td colspan="3" class="empty">无棱数据</td></tr>';
+      (TYPE_NAME[e.type] || e.type) + '</td><td>' + len + '</td>' +
+      '<td><button class="ghost delBtn" data-del-edge="' + i + '">删除</button></td></tr>';
+  }).join('') || '<tr><td colspan="4" class="empty">无棱数据</td></tr>';
+  document.querySelectorAll('[data-del-edge]').forEach(btn =>
+    btn.addEventListener('click', () => deleteModelEdge(parseInt(btn.dataset.delEdge, 10))));
 
   document.getElementById('coordTable').innerHTML = model.vertices
     .filter(v => !v.label.startsWith('_'))
@@ -558,7 +620,10 @@ function refreshPanels() {
       ['x', 'y', 'z'].map(axis =>
         '<td><input type="number" step="0.1" data-label="' + escapeHtml(v.label) +
         '" data-axis="' + axis + '" value="' + v[axis] + '"></td>').join('') +
+      '<td><button class="ghost delBtn" data-del-vertex="' + escapeHtml(v.label) + '">删除</button></td>' +
       '</tr>').join('');
+  document.querySelectorAll('[data-del-vertex]').forEach(btn =>
+    btn.addEventListener('click', () => deleteModelVertex(btn.dataset.delVertex)));
 }
 
 function escapeHtml(s) {
@@ -580,26 +645,36 @@ document.getElementById('applyCoords').addEventListener('click', () => {
 
 /* ============ 交互：旋转 / 缩放 ============ */
 let dragging = false, lastX = 0, lastY = 0, pinchDist = 0, downX = 0, downY = 0;
+const activePointers = new Set();
 canvas.addEventListener('pointerdown', e => {
-  dragging = true; lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY;
+  activePointers.add(e.pointerId);
+  // 双指时交给 pinch 缩放，停止单指旋转，避免旋转和缩放打架
+  dragging = activePointers.size === 1;
+  lastX = e.clientX; lastY = e.clientY; downX = e.clientX; downY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', e => {
-  if (!dragging) return;
-  yaw += (e.clientX - lastX) * 0.01;
-  pitch += (e.clientY - lastY) * 0.01;
-  pitch = Math.max(-1.45, Math.min(1.45, pitch));
+  if (!dragging || activePointers.size !== 1) return;
+  // 跟手方向：往右拖绕屏幕竖轴正转（正面往右），往下拖绕屏幕横轴正转（正面往下），
+  // 无角度限制，可连续翻滚到任意方位。
+  const SENS = 0.007; // rad/px，约拖满屏宽转 150°，不易转过头
+  rotateScreen((e.clientX - lastX) * SENS, (e.clientY - lastY) * SENS);
   lastX = e.clientX; lastY = e.clientY;
   draw();
 });
 canvas.addEventListener('pointerup', e => {
+  const wasSingle = activePointers.size === 1;
+  activePointers.delete(e.pointerId);
   dragging = false;
-  if (annoMode !== 'rotate' && Math.hypot(e.clientX - downX, e.clientY - downY) < 6) {
+  if (wasSingle && annoMode !== 'rotate' && Math.hypot(e.clientX - downX, e.clientY - downY) < 6) {
     const rect = canvas.getBoundingClientRect();
     handleAnnoClick(e.clientX - rect.left, e.clientY - rect.top);
   }
 });
-canvas.addEventListener('pointercancel', () => { dragging = false; });
+canvas.addEventListener('pointercancel', e => {
+  activePointers.delete(e.pointerId);
+  dragging = false;
+});
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   zoom = Math.max(0.35, Math.min(3.5, zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
@@ -623,8 +698,34 @@ canvas.addEventListener('touchend', () => { pinchDist = 0; });
 document.getElementById('zoomIn').addEventListener('click', () => { zoom = Math.min(3.5, zoom * 1.2); draw(); });
 document.getElementById('zoomOut').addEventListener('click', () => { zoom = Math.max(0.35, zoom / 1.2); draw(); });
 document.getElementById('resetView').addEventListener('click', () => { applyViewPreset('default'); draw(); });
-document.querySelectorAll('#viewToolbar button').forEach(btn => {
+document.querySelectorAll('#viewToolbar button[data-view]').forEach(btn => {
   btn.addEventListener('click', () => { applyViewPreset(btn.dataset.view); draw(); });
+});
+// 方向大按钮：点一下转 15°，长按连续转，松开停止，无角度限制。
+// 左/右转绕屏幕竖轴，上仰/下俯绕屏幕横轴，可连续翻滚到任意方位。
+document.querySelectorAll('#rotateToolbar button[data-rotate]').forEach(btn => {
+  let delayTimer = null, repeatTimer = null;
+  const stepOnce = () => {
+    const dir = btn.dataset.rotate;
+    if (dir === 'left') rotateScreen(-ROTATE_STEP, 0);
+    else if (dir === 'right') rotateScreen(ROTATE_STEP, 0);
+    else if (dir === 'up') rotateScreen(0, ROTATE_STEP);
+    else if (dir === 'down') rotateScreen(0, -ROTATE_STEP);
+    draw();
+  };
+  const stop = () => {
+    clearTimeout(delayTimer); clearInterval(repeatTimer);
+    delayTimer = repeatTimer = null;
+  };
+  btn.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    btn.setPointerCapture(e.pointerId);
+    stop();
+    stepOnce();
+    delayTimer = setTimeout(() => { repeatTimer = setInterval(stepOnce, 90); }, 380);
+  });
+  ['pointerup', 'pointercancel', 'pointerleave', 'contextmenu'].forEach(ev =>
+    btn.addEventListener(ev, stop));
 });
 ['optLabels', 'optDashed', 'optAux', 'optFaces'].forEach(id =>
   document.getElementById(id).addEventListener('change', draw));
@@ -729,7 +830,8 @@ const ANNO_HINT = {
   midpoint: '取中点：依次点两个点，生成它们的中点。',
   angle: '测角：依次点边上一点、顶点、另一边上一点。',
   planeAngle: '面面角：先点第一个面的 3 个点，再点第二个面的 3 个点（公共点可重复选）。',
-  linePlane: '线面角：先点直线上 2 个点，再点平面上 3 个点。'
+  linePlane: '线面角：先点直线上 2 个点，再点平面上 3 个点。',
+  delete: '删除：点线段删线，点顶点删顶点和连着的线；删错了点「撤销」恢复。'
 };
 
 function pointCoords(pt) {
@@ -777,7 +879,7 @@ function clearAnnotations() {
 function setAnnoMode(mode) {
   annoMode = mode;
   annoPending = [];
-  document.querySelectorAll('#annoToolbar button').forEach(b =>
+  document.querySelectorAll('#annoToolbar button[data-mode]').forEach(b =>
     b.classList.toggle('active', b.dataset.mode === mode));
   updateAnnoHint();
   draw();
@@ -854,8 +956,114 @@ function pickAnnoPoint(sx, sy) {
   if (!best) return null;
   return best.vertexLabel ? ensureVertexPoint(best.vertexLabel) : best;
 }
+/* ============ 删除与撤销 ============ */
+function pushUndo() {
+  undoStack.push(JSON.stringify({
+    model, annoPoints, annoLines, annoAngles, annoPlanes, annoLinePlanes, annoPending
+  }));
+  if (undoStack.length > 30) undoStack.shift();
+}
+function undoDelete() {
+  const snap = undoStack.pop();
+  if (!snap) { showMsg('warn', '没有可撤销的删除了。'); return; }
+  const st = JSON.parse(snap);
+  model = st.model; annoPoints = st.annoPoints; annoLines = st.annoLines;
+  annoAngles = st.annoAngles; annoPlanes = st.annoPlanes;
+  annoLinePlanes = st.annoLinePlanes; annoPending = st.annoPending || [];
+  refreshPanels(); renderAnnoList(); updateAnnoHint(); draw();
+  showMsg('ok', '已撤销，恢复到删除前。');
+}
+function afterDelete(msg) {
+  refreshPanels(); renderAnnoList(); updateAnnoHint(); draw();
+  showMsg('ok', msg + '删错了点「撤销」可恢复。');
+}
+function deleteModelEdge(index) {
+  if (!model || !model.edges || !model.edges[index]) return;
+  pushUndo();
+  const e = model.edges[index];
+  model.edges.splice(index, 1);
+  afterDelete('已删除线段 ' + e.a + e.b + '。');
+}
+function deleteModelVertex(label) {
+  if (!model || !model.vertices.some(v => v.label === label)) return;
+  pushUndo();
+  model.vertices = model.vertices.filter(v => v.label !== label);
+  model.edges = (model.edges || []).filter(e => e.a !== label && e.b !== label);
+  model.faces = (model.faces || []).filter(f => !f.includes(label));
+  const deadIds = annoPoints.filter(pt => pt.ref === label).map(pt => pt.id);
+  annoPoints = annoPoints.filter(pt => pt.ref !== label);
+  annoLines = annoLines.filter(l => !deadIds.includes(l.a) && !deadIds.includes(l.b));
+  annoAngles = annoAngles.filter(a => ![a.a, a.b, a.c].some(id => deadIds.includes(id)));
+  annoPlanes = annoPlanes.filter(pl => !pl.face1.concat(pl.face2).some(id => deadIds.includes(id)));
+  annoLinePlanes = annoLinePlanes.filter(lp => !lp.line.concat(lp.face).some(id => deadIds.includes(id)));
+  annoPending = annoPending.filter(id => !deadIds.includes(id));
+  afterDelete('已删除顶点 ' + label + ' 及其关联线段。');
+}
+function segScreenDist(sx, sy, a, b) {
+  const dx = b.sx - a.sx, dy = b.sy - a.sy;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 ? ((sx - a.sx) * dx + (sy - a.sy) * dy) / len2 : 0;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(sx - (a.sx + t * dx), sy - (a.sy + t * dy));
+}
+function handleDeleteClick(sx, sy) {
+  const view = computeView();
+  if (!view) return;
+  const pts = projectAll();
+  // 顶点优先：点中顶点（14px 内）删顶点
+  let bestV = null, bestVD = 14;
+  model.vertices.filter(v => !v.label.startsWith('_')).forEach(v => {
+    const p = pts[v.label];
+    if (!p) return;
+    const d = Math.hypot(p.sx - sx, p.sy - sy);
+    if (d < bestVD) { bestVD = d; bestV = v.label; }
+  });
+  if (bestV) { deleteModelVertex(bestV); return; }
+  // 标注点（非模型顶点）14px 内删标注点
+  let bestP = null, bestPD = 14;
+  annoPoints.filter(pt => !pt.ref).forEach(pt => {
+    const p = projectPoint(pointCoords(pt), view);
+    const d = Math.hypot(p.sx - sx, p.sy - sy);
+    if (d < bestPD) { bestPD = d; bestP = pt; }
+  });
+  if (bestP) {
+    pushUndo();
+    const id = bestP.id;
+    annoPoints = annoPoints.filter(pt => pt.id !== id);
+    annoLines = annoLines.filter(l => l.a !== id && l.b !== id);
+    annoAngles = annoAngles.filter(a => ![a.a, a.b, a.c].includes(id));
+    annoPlanes = annoPlanes.filter(pl => !pl.face1.concat(pl.face2).includes(id));
+    annoLinePlanes = annoLinePlanes.filter(lp => !lp.line.concat(lp.face).includes(id));
+    annoPending = annoPending.filter(x => x !== id);
+    afterDelete('已删除标注点 ' + bestP.label + '。');
+    return;
+  }
+  // 线段：模型边 + 标注线，12px 内取最近
+  let best = null, bestD = 12;
+  (model.edges || []).forEach((e, i) => {
+    const a = pts[e.a], b = pts[e.b];
+    if (!a || !b) return;
+    const d = segScreenDist(sx, sy, a, b);
+    if (d < bestD) { bestD = d; best = { kind: 'edge', index: i }; }
+  });
+  annoLines.forEach(l => {
+    const ca = annoCoords(l.a), cb = annoCoords(l.b);
+    if (!ca || !cb) return;
+    const d = segScreenDist(sx, sy, projectPoint(ca, view), projectPoint(cb, view));
+    if (d < bestD) { bestD = d; best = { kind: 'annoLine', id: l.id }; }
+  });
+  if (!best) { showMsg('warn', '没点到线或顶点，请点准一点（点空白不会误删）。'); return; }
+  if (best.kind === 'edge') deleteModelEdge(best.index);
+  else {
+    pushUndo();
+    const l = annoLines.find(x => x.id === best.id);
+    annoLines = annoLines.filter(x => x.id !== best.id);
+    afterDelete('已删除标注线段 ' + (l ? annoLabel(l.a) + annoLabel(l.b) : '') + '。');
+  }
+}
 function handleAnnoClick(sx, sy) {
   if (!model) return;
+  if (annoMode === 'delete') { handleDeleteClick(sx, sy); return; }
   const pt = pickAnnoPoint(sx, sy);
   if (annoMode === 'addPoint') {
     if (pt) {
@@ -1040,7 +1248,7 @@ function renderAnnoList() {
     : '<p class="empty">还没有标注。选「加点」点模型，或按坐标添加。</p>';
   const on = (attr, fn) => box.querySelectorAll('[' + attr + ']').forEach(btn =>
     btn.addEventListener('click', () => fn(parseInt(btn.getAttribute(attr), 10))));
-  on('data-anno-del-point', id => {
+  on('data-anno-del-point', id => { pushUndo();
     annoPoints = annoPoints.filter(p => p.id !== id);
     annoLines = annoLines.filter(l => l.a !== id && l.b !== id);
     annoAngles = annoAngles.filter(a => ![a.a, a.b, a.c].includes(id));
@@ -1049,19 +1257,20 @@ function renderAnnoList() {
     annoPending = annoPending.filter(x => x !== id);
     updateAnnoHint(); renderAnnoList(); draw();
   });
-  on('data-anno-del-line', id => { annoLines = annoLines.filter(l => l.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-line', id => { pushUndo(); annoLines = annoLines.filter(l => l.id !== id); renderAnnoList(); draw(); });
   on('data-anno-toggle-line', id => {
     const l = annoLines.find(l => l.id === id);
     if (l) l.dashed = !l.dashed;
     renderAnnoList(); draw();
   });
-  on('data-anno-del-angle', id => { annoAngles = annoAngles.filter(a => a.id !== id); renderAnnoList(); draw(); });
-  on('data-anno-del-plane', id => { annoPlanes = annoPlanes.filter(pl => pl.id !== id); renderAnnoList(); draw(); });
-  on('data-anno-del-lineplane', id => { annoLinePlanes = annoLinePlanes.filter(lp => lp.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-angle', id => { pushUndo(); annoAngles = annoAngles.filter(a => a.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-plane', id => { pushUndo(); annoPlanes = annoPlanes.filter(pl => pl.id !== id); renderAnnoList(); draw(); });
+  on('data-anno-del-lineplane', id => { pushUndo(); annoLinePlanes = annoLinePlanes.filter(lp => lp.id !== id); renderAnnoList(); draw(); });
 }
 
-document.querySelectorAll('#annoToolbar button').forEach(btn =>
+document.querySelectorAll('#annoToolbar button[data-mode]').forEach(btn =>
   btn.addEventListener('click', () => setAnnoMode(btn.dataset.mode)));
+document.getElementById('undoBtn').addEventListener('click', undoDelete);
 document.getElementById('annoAddCoord').addEventListener('click', () => {
   const x = parseFloat(document.getElementById('annoX').value);
   const y = parseFloat(document.getElementById('annoY').value);
