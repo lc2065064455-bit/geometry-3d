@@ -1,1 +1,1 @@
-{"description":"立体几何题图转3D — 上传题图生成可旋转3D模型（零依赖 Node 服务）","engines":{"node":">=18"},"license":"MIT","main":"server.js","name":"geometry-3d-website","scripts":{"start":"node server.js","test":"node test.js"},"version":"1.0.0"}
+{"description":"立体几何题图转3D — 上传题图生成可旋转3D模型（Vercel 静态页 + Serverless 识图函数，零依赖）","engines":{"node":">=18"},"license":"MIT","name":"geometry-3d-website","version":"1.0.0"}
