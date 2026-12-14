@@ -52,9 +52,9 @@ const RECOGNIZE_PROMPT = [
   '"notes":"识别说明或不确定之处"}',
   '要求：',
   '1. vertices 包含图中所有标注顶点（A、B、C、P、E、A1 等）。坐标必须按题干条件推算，不要凭图面位置估：先读题干的长度、平行、垂直、中点、等腰等条件，选一个顶点为原点、两条互相垂直的边为 x/y 轴、竖直方向为 z 轴，逐个算出每个顶点的坐标，使任意两点距离与题干给的长度一致（可整体等比例缩放，但比例不能变）。底面放在 z=0 平面。例如直角梯形 AB//CD、AB⊥BC、AB=2CD=2BC 时，设 B=(0,0,0)、C=(0,1,0) 一类坐标并保证 CD=BC、AB=2BC；中点坐标取两端点平均；等长棱 PB=PC=PD 时 P 到 B、C、D 的距离必须相等，由此解出 P 的高度，高度不能随意取 1。输出前自查：每条已知长度、平行、垂直、中点关系是否都满足，不满足就修正坐标再输出。',
-  '2. edges 的 type：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线。',
+  '2. edges 必须包含图中每一条线段，逐条核对每个顶点与哪些顶点连线，一条不要漏：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux）。例如正三棱柱 ABC-A1B1C1 图中除 9 条棱外，对角线 AB1、A1B、A1D、BD（D 为 CC1 中点）都要写成 {"a":"A","b":"B1","type":"aux"} 这样的 aux 边，不能因为不是棱就省略。',
   '3. faces 为各个面的顶点标签数组，按顺序绕面一周。曲面体（圆锥/圆柱）用多边形近似底面，并在 notes 中说明。',
-  '4. known_conditions 抄录图中题干的已知条件，没有题干则为空数组。',
+  '4. known_conditions 抄录图中题干的已知条件和求证/求解结论（如“求证 AB1⊥平面 A1BD”也要抄），没有题干则为空数组。',
   '5. 如果图片不是立体几何图形，返回 {"error":"不是立体几何图形"}。'
 ].join('\n');
 
@@ -71,9 +71,9 @@ const EXTRACT_PROMPT = [
   '"notes":"识别说明或不确定之处"}',
   '要求：',
   '1. vertices 只列图中所有标注顶点的标签（A、B、C、P、E、O、A1 等，中点、垂足等辅助点也要列），不要坐标。曲面体（圆锥/圆柱）用多边形近似底面，底面近似顶点也列入，并在 notes 中说明。',
-  '2. edges 的 type：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线。图中每条线都要列，不要漏虚线和辅助线。',
+  '2. edges 必须包含图中每一条线段，逐条核对每个顶点与哪些顶点连线，一条不要漏：solid=实线棱，dashed=虚线（被遮挡的棱），aux=辅助线（对角线、中线、高线、截面线等非棱线段，虚线画的辅助线也用 aux，前端橙色显示）。例如正三棱柱 ABC-A1B1C1 图中除 9 条棱外，对角线 AB1、A1B、A1D、BD（D 为 CC1 中点）都要写成 {"a":"A","b":"B1","type":"aux"} 这样的 aux 边，不能因为不是棱就省略；四棱锥图中的对角线 BD、AC、高线 PO 同理写 aux。输出前数一遍：图中线段条数与 edges 条数是否一致。',
   '3. faces 为各个面的顶点标签数组，按顺序绕面一周。',
-  '4. known_conditions 必须把题干条件逐条抄全，一条一个字符串：所有长度数值（如 BD=4、PB=PC=PD=√5）、长度比例（如 AB=2CD=2BC）、平行（如 AB//CD）、垂直（如 AB⊥BC、PA⊥底面ABCD）、中点（如 O为BD的中点）、等长、图形形状（如底面ABCD为直角梯形、正方体棱长为2）等，一个都不要漏。没有题干则为空数组。',
+  '4. known_conditions 必须把题干条件逐条抄全，一条一个字符串：所有长度数值（如 BD=4、PB=PC=PD=√5）、长度比例（如 AB=2CD=2BC）、平行（如 AB//CD）、垂直（如 AB⊥BC、PA⊥底面ABCD）、中点（如 O为BD的中点）、等长、图形形状（如底面ABCD为直角梯形、正方体棱长为2）等，一个都不要漏；求证/求解结论（如“求证 AB1⊥平面 A1BD”“求平面 PAD 与平面 PBC 所成二面角”）也要抄进 known_conditions。没有题干则为空数组。',
   '5. 如果图片不是立体几何图形，返回 {"error":"不是立体几何图形"}。'
 ].join('\n');
 
@@ -124,7 +124,8 @@ function buildConstraintPrompt(structure) {
     '2. 图形形状隐含的约束也要补：正方体/长方体补相邻棱垂直和棱长比例；矩形/正方形底面补对边平行、邻边垂直；正棱锥补顶点到各底面顶点等距；直棱柱/正方体每条侧棱都补 vertical，并补侧棱等长 ratio；底面各点补 coplanar。',
     '3. 数值一律用小数（√2≈1.414，√3≈1.732，√5≈2.236）。没有给出的长度不要编造，用 ratio 表达比例即可。',
     '4. 只用上面出现过的顶点标签，不要发明新点。圆台/圆锥的母线是倾斜的，不要给母线加 vertical 或与轴 parallel；斜棱柱侧棱倾斜，只加 parallel 和等长，不要加 vertical。',
-    '5. 角度条件不要丢、不要转成猜测的距离：普通角用 angle，二面角用 angle_between_planes，线面角用 line_plane_angle，高用 height，分点比例用 division，点在棱上/面上用 point_on_segment/point_on_plane。折叠问题把折痕两侧平面夹角写 angle_between_planes；截面问题把截面点写 point_on_segment 并补截面各点 coplanar。'
+    '5. 角度条件不要丢、不要转成猜测的距离：普通角用 angle，二面角用 angle_between_planes，线面角用 line_plane_angle，高用 height，分点比例用 division，点在棱上/面上用 point_on_segment/point_on_plane。折叠问题把折痕两侧平面夹角写 angle_between_planes；截面问题把截面点写 point_on_segment 并补截面各点 coplanar。',
+    '6. edges 中 type=aux 的是辅助线/对角线，不是棱：不要给 aux 边编造棱长 distance 约束，除非已知条件明确给出它的长度或它参与垂直/平行/角度等条件。'
   ].join('\n');
 }
 
@@ -147,6 +148,75 @@ function extractJson(text) {
   return null;
 }
 
+// 从题干文本解析辅助线保底：视觉模型常漏提取对角线/辅助线，
+// 但题干求证里提到的线段（如“求证 AB1⊥平面 A1BD”）可确定补出。
+// 保守规则防误报：
+// - 恰好两个顶点标签连写的序列（如 AB1、BD、CC1）视为线段提及；
+// - “平面”后跟 3 个以上标签（如平面 A1BD）视为该平面三角形/多边形的边，
+//   但若该组点正好是一个已识别的面（如平面 ABCD 是底面），不补对角线；
+// - 其他 3 个以上标签连写（如 ABC-A1B1C1、底面ABCD）不解析，避免把面名拆成对角线。
+function parseAuxEdges(texts, labels, faces) {
+  const labelSet = new Set(labels);
+  const sorted = [...labels].sort((x, y) => y.length - x.length);
+  const faceKeys = new Set((Array.isArray(faces) ? faces : [])
+    .map(f => [...new Set((Array.isArray(f) ? f : []).filter(l => labelSet.has(l)))].sort().join('|'))
+    .filter(k => k));
+  const out = [];
+  const seenPair = new Set();
+  const addPair = (a, b) => {
+    if (!a || !b || a === b) return;
+    const key = [a, b].sort().join('|');
+    if (seenPair.has(key)) return;
+    seenPair.add(key);
+    out.push({ a, b, type: 'aux' });
+  };
+  const subDigits = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9' };
+  for (const rawText of Array.isArray(texts) ? texts : []) {
+    if (typeof rawText !== 'string') continue;
+    const text = rawText.replace(/[₀-₉]/g, ch => subDigits[ch]).replace(/[′’]/g, "'");
+    let i = 0;
+    while (i < text.length) {
+      // 在位置 i 尝试匹配一个顶点标签（长标签优先，A1 先于 A）
+      const matchAt = pos => {
+        for (const l of sorted) {
+          if (l && text.startsWith(l, pos)) {
+            // 标签后紧跟数字/撇号说明是更长标签的一部分且未匹配上，跳过
+            const next = text[pos + l.length];
+            if (next && /[0-9']/.test(next) && !/[0-9']$/.test(l)) continue;
+            return l;
+          }
+        }
+        return null;
+      };
+      const first = matchAt(i);
+      if (!first) { i += 1; continue; }
+      // 收集连写的标签序列
+      const seq = [first];
+      let j = i + first.length;
+      while (j < text.length) {
+        const nxt = matchAt(j);
+        if (!nxt) break;
+        seq.push(nxt);
+        j += nxt.length;
+      }
+      const before = text.slice(Math.max(0, i - 6), i);
+      const isPlane = /平面\s*$/.test(before);
+      if (seq.length === 2) {
+        addPair(seq[0], seq[1]);
+      } else if (seq.length >= 3 && isPlane) {
+        const uniq = [...new Set(seq)];
+        if (!faceKeys.has([...uniq].sort().join('|'))) {
+          for (let x = 0; x < uniq.length; x++) {
+            for (let y = x + 1; y < uniq.length; y++) addPair(uniq[x], uniq[y]);
+          }
+        }
+      }
+      i = j;
+    }
+  }
+  return out;
+}
+
 function cleanModel(raw) {
   if (!raw || typeof raw !== 'object') return null;
   if (raw.error) return { error: String(raw.error) };
@@ -165,14 +235,23 @@ function cleanModel(raw) {
   if (vertices.length < 3) return null;
 
   const edges = [];
-  const edgeSeen = new Set();
+  const edgeByPair = new Map();
+  const pushEdge = (a, b, type) => {
+    const key = [a, b].sort().join('|');
+    const prev = edgeByPair.get(key);
+    if (prev) {
+      // 同一对顶点只保留一条；棱（solid/dashed）优先于 aux
+      if (prev.type === 'aux' && type !== 'aux') prev.type = type;
+      return;
+    }
+    const edge = { a, b, type };
+    edgeByPair.set(key, edge);
+    edges.push(edge);
+  };
   for (const e of Array.isArray(raw.edges) ? raw.edges : []) {
     if (!e || !seen.has(e.a) || !seen.has(e.b) || e.a === e.b) continue;
     const type = ['solid', 'dashed', 'aux'].includes(e.type) ? e.type : 'solid';
-    const key = [e.a, e.b].sort().join('|') + '|' + type;
-    if (edgeSeen.has(key)) continue;
-    edgeSeen.add(key);
-    edges.push({ a: e.a, b: e.b, type });
+    pushEdge(e.a, e.b, type);
   }
 
   const faces = [];
@@ -186,6 +265,12 @@ function cleanModel(raw) {
     .filter(s => typeof s === 'string' && s.trim())
     .map(s => s.trim().slice(0, 200))
     .slice(0, 20);
+
+  // 辅助线保底：从题干/求证文本解析线段名补 aux 边（两端顶点须存在、边不存在才补）
+  const auxTexts = [...known, typeof raw.notes === 'string' ? raw.notes : ''];
+  for (const e of parseAuxEdges(auxTexts, [...seen], faces)) {
+    if (seen.has(e.a) && seen.has(e.b)) pushEdge(e.a, e.b, 'aux');
+  }
 
   return {
     solid_type: typeof raw.solid_type === 'string' ? raw.solid_type.slice(0, 50) : '立体图形',
@@ -1180,4 +1265,4 @@ export async function onRequestPost(context) {
 }
 
 // 仅供本地测试
-export const _internals = { extractJson, cleanModel, recognize, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors, templateConstraints, mergeConstraints, degeneracyInfo, constraintResiduals, lmOptimize };
+export const _internals = { extractJson, cleanModel, parseAuxEdges, recognize, buildSolvePrompt, buildConstraintPrompt, sanitizeConstraints, solveConstraints, constraintErrors, templateConstraints, mergeConstraints, degeneracyInfo, constraintResiduals, lmOptimize };
