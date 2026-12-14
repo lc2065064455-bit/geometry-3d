@@ -33,7 +33,9 @@
   button.ghost { background: #eef2f7; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; font-size: 13px; }
   button.ghost:hover { background: #e2eaf3; }
   #recognizeBtn { width: 100%; margin-top: 12px; font-size: 16px; padding: 12px; }
-  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .examples { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .examples button { min-height: 46px; padding: 9px 6px; font-size: 14px; line-height: 1.35; }
+  .examples button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .msg { display: none; margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; }
   .msg.warn { display: block; background: var(--warn-bg); border: 1px solid var(--warn-border); color: #9a3412; }
   .msg.ok { display: block; background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ok); }
@@ -102,13 +104,8 @@
       </section>
 
       <section class="card">
-        <h2>没有图？先试内置示例</h2>
-        <div class="examples">
-          <button class="ghost" data-example="cube">正方体 ABCD-A1B1C1D1</button>
-          <button class="ghost" data-example="pyramid">四棱锥 P-ABCD</button>
-          <button class="ghost" data-example="prism">三棱柱 ABC-A1B1C1</button>
-          <button class="ghost" data-example="cone">圆锥（多边形近似）</button>
-        </div>
+        <h2>没有图？点一个内置示例 <span class="sub">高中常见图形，点选即用</span></h2>
+        <div class="examples" id="exampleGrid"></div>
       </section>
 
       <section class="card">
@@ -216,31 +213,158 @@
 <script>
 'use strict';
 /* ============ 内置示例 ============ */
-function coneExample() {
-  const vertices = [
-    { label: 'P', x: 0, y: 0, z: 2.4 },
-    { label: 'O', x: 0, y: 0, z: 0 }
-  ];
-  const N = 24, R = 1.4, base = [];
+const V = (label, x, y, z) => ({ label, x, y, z });
+const E = (a, b, type = 'solid') => ({ a, b, type });
+const SQRT3 = Math.sqrt(3);
+const r4 = n => +n.toFixed(4);
+
+/* 圆柱 / 圆锥 / 圆台共用：底面（及顶面）用 24 边形近似，
+   只有 A、B、C、D（及 A1…D1）是标注点，其余近似点以 _ 开头不显示标注。 */
+function roundExample(kind) {
+  const N = 24;
   const cardinals = { 0: 'A', 6: 'B', 12: 'C', 18: 'D' };
-  for (let i = 0; i < N; i++) {
-    const t = (i / N) * Math.PI * 2;
-    const label = cardinals[i] || ('_' + i);
-    vertices.push({ label, x: +(R * Math.cos(t)).toFixed(4), y: +(R * Math.sin(t)).toFixed(4), z: 0 });
-    base.push(label);
+  const ring = (radius, z, suffix) => {
+    const labels = [];
+    const vertices = [];
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * Math.PI * 2;
+      const label = cardinals[i] ? cardinals[i] + suffix : '_' + (suffix || '0') + '_' + i;
+      labels.push(label);
+      vertices.push(V(label, r4(radius * Math.cos(t)), r4(radius * Math.sin(t)), z));
+    }
+    return { labels, vertices };
+  };
+
+  if (kind === 'cylinder') {
+    const bottom = ring(1, 0, '');
+    const top = ring(1, 2, '1');
+    const faces = [bottom.labels.slice(), top.labels.slice()];
+    for (let i = 0; i < N; i++) {
+      faces.push([bottom.labels[i], bottom.labels[(i + 1) % N], top.labels[(i + 1) % N], top.labels[i]]);
+    }
+    return {
+      solid_type: '圆柱',
+      vertices: [V('O', 0, 0, 0), V('O1', 0, 0, 2)].concat(bottom.vertices, top.vertices),
+      edges: [
+        E('A', 'A1'), E('B', 'B1'), E('C', 'C1', 'dashed'), E('D', 'D1'),
+        E('O', 'O1', 'aux'), E('O', 'A', 'aux'), E('O1', 'A1', 'aux')
+      ],
+      faces,
+      known_conditions: ['圆柱底面半径 r=1，高 h=2', 'O、O1 分别为下、上底面圆心', 'OO1 垂直底面，OA、O1A1 为半径'],
+      notes: '曲面用 24 边形近似渲染，体积/表面积为近似值；精确计算请用公式 V=πr²h。'
+    };
   }
-  const edges = [
-    { a: 'P', b: 'A', type: 'solid' }, { a: 'P', b: 'B', type: 'solid' },
-    { a: 'P', b: 'C', type: 'dashed' }, { a: 'P', b: 'D', type: 'solid' },
-    { a: 'P', b: 'O', type: 'aux' }, { a: 'O', b: 'A', type: 'aux' }
-  ];
-  const faces = [base.slice()];
-  for (let i = 0; i < N; i++) faces.push(['P', base[i], base[(i + 1) % N]]);
+
+  if (kind === 'cone') {
+    const bottom = ring(1, 0, '');
+    const faces = [bottom.labels.slice()];
+    for (let i = 0; i < N; i++) faces.push(['P', bottom.labels[i], bottom.labels[(i + 1) % N]]);
+    return {
+      solid_type: '圆锥',
+      vertices: [V('P', 0, 0, 2), V('O', 0, 0, 0)].concat(bottom.vertices),
+      edges: [
+        E('P', 'A'), E('P', 'B'), E('P', 'C', 'dashed'), E('P', 'D'),
+        E('P', 'O', 'aux'), E('O', 'A', 'aux')
+      ],
+      faces,
+      known_conditions: ['圆锥底面半径 r=1，高 h=2', 'P 为顶点，O 为底面圆心', 'PO 垂直底面，OA 为底面半径'],
+      notes: '曲面用 24 边形近似渲染，体积/表面积为近似值；精确计算请用公式 V=⅓πr²h。'
+    };
+  }
+
+  // 圆台：下底半径 1.2，上底半径 0.6，高 2
+  const bottom = ring(1.2, 0, '');
+  const top = ring(0.6, 2, '1');
+  const faces = [bottom.labels.slice(), top.labels.slice()];
+  for (let i = 0; i < N; i++) {
+    faces.push([bottom.labels[i], bottom.labels[(i + 1) % N], top.labels[(i + 1) % N], top.labels[i]]);
+  }
   return {
-    solid_type: '圆锥',
+    solid_type: '圆台',
+    vertices: [V('O', 0, 0, 0), V('O1', 0, 0, 2)].concat(bottom.vertices, top.vertices),
+    edges: [
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1', 'dashed'), E('D', 'D1'),
+      E('O', 'O1', 'aux'), E('O', 'A', 'aux'), E('O1', 'A1', 'aux')
+    ],
+    faces,
+    known_conditions: ['圆台下底半径 R=1.2，上底半径 r=0.6，高 h=2', 'O、O1 分别为下、上底面圆心', 'OO1 垂直底面'],
+    notes: '曲面用 24 边形近似渲染，体积/表面积为近似值；精确计算请用圆台体积公式。'
+  };
+}
+
+/* 球：经纬网格近似，A、B、C、D 为赤道四点，P、Q 为上、下极点。 */
+function sphereExample() {
+  const vertices = [
+    V('O', 0, 0, 0), V('P', 0, 0, 1), V('Q', 0, 0, -1),
+    V('A', 1, 0, 0), V('B', 0, 1, 0), V('C', -1, 0, 0), V('D', 0, -1, 0)
+  ];
+  const LON = 24, LAT = 12, rings = [];
+  for (let j = 1; j < LAT; j++) {
+    const phi = (j / LAT) * Math.PI; // 从北极量起
+    const ringLabels = [];
+    for (let i = 0; i < LON; i++) {
+      const t = (i / LON) * Math.PI * 2;
+      const label = '_' + j + '_' + i;
+      ringLabels.push(label);
+      vertices.push(V(label,
+        r4(Math.sin(phi) * Math.cos(t)),
+        r4(Math.sin(phi) * Math.sin(t)),
+        r4(Math.cos(phi))));
+    }
+    rings.push(ringLabels);
+  }
+  const faces = [];
+  for (let i = 0; i < LON; i++) {
+    faces.push(['P', rings[0][i], rings[0][(i + 1) % LON]]);
+    faces.push(['Q', rings[LAT - 2][(i + 1) % LON], rings[LAT - 2][i]]);
+  }
+  for (let j = 0; j + 1 < rings.length; j++) {
+    for (let i = 0; i < LON; i++) {
+      faces.push([rings[j][i], rings[j + 1][i], rings[j + 1][(i + 1) % LON], rings[j][(i + 1) % LON]]);
+    }
+  }
+  return {
+    solid_type: '球',
+    vertices,
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('P', 'A'), E('P', 'B'), E('P', 'C', 'dashed'), E('P', 'D'),
+      E('Q', 'A'), E('Q', 'B'), E('Q', 'C', 'dashed'), E('Q', 'D'),
+      E('O', 'A', 'aux'), E('O', 'P', 'aux')
+    ],
+    faces,
+    known_conditions: ['球心为 O，半径 R=1', 'A、B、C、D 为赤道（大圆）上四点', 'P、Q 为上、下极点，OA、OP 为半径'],
+    notes: '球面用经纬网格近似渲染，体积/表面积为近似值；精确计算请用公式 V=4/3πR³、S=4πR²。'
+  };
+}
+
+/* 正六棱柱：底面正六边形边长 1（外接圆半径 1），高 2。 */
+function hexPrismExample() {
+  const bottom = [], top = [], vertices = [V('O', 0, 0, 0), V('O1', 0, 0, 2)];
+  const names = ['A', 'B', 'C', 'D', 'E', 'F'];
+  for (let i = 0; i < 6; i++) {
+    const t = Math.PI * (5 / 6 - i / 3); // A 在左前，依次绕行
+    const x = r4(Math.cos(t)), y = r4(Math.sin(t));
+    vertices.push(V(names[i], x, y, 0), V(names[i] + '1', x, y, 2));
+    bottom.push(names[i]);
+    top.push(names[i] + '1');
+  }
+  const edges = [E('O', 'O1', 'aux'), E('O', 'A', 'aux')];
+  for (let i = 0; i < 6; i++) {
+    const a = names[i], b = names[(i + 1) % 6];
+    edges.push(E(a, b, (a === 'D' || a === 'E') ? 'dashed' : 'solid'));
+    edges.push(E(a + '1', b + '1'));
+    edges.push(E(a, a + '1', a === 'E' ? 'dashed' : 'solid'));
+  }
+  const faces = [bottom, top];
+  for (let i = 0; i < 6; i++) {
+    faces.push([names[i], names[(i + 1) % 6], names[(i + 1) % 6] + '1', names[i] + '1']);
+  }
+  return {
+    solid_type: '正六棱柱',
     vertices, edges, faces,
-    known_conditions: ['底面圆心为 O，顶点为 P', 'PO 垂直底面（高）', 'OA 为底面半径（示例坐标 r=1.4，h=2.4）'],
-    notes: '曲面用 24 边形近似底面渲染，体积/表面积为近似值；精确计算请用公式 V=⅓πr²h。'
+    known_conditions: ['正六棱柱 ABCDEF-A1B1C1D1E1F1', '底面为正六边形，边长为 1', '侧棱垂直底面，高为 2', 'O、O1 为上、下底面中心'],
+    notes: '虚线 DE、EF、EE1 为被遮挡的棱。'
   };
 }
 
@@ -248,63 +372,238 @@ const EXAMPLES = {
   cube: {
     solid_type: '正方体',
     vertices: [
-      { label: 'A', x: 0, y: 2, z: 0 }, { label: 'B', x: 2, y: 2, z: 0 },
-      { label: 'C', x: 2, y: 0, z: 0 }, { label: 'D', x: 0, y: 0, z: 0 },
-      { label: 'A1', x: 0, y: 2, z: 2 }, { label: 'B1', x: 2, y: 2, z: 2 },
-      { label: 'C1', x: 2, y: 0, z: 2 }, { label: 'D1', x: 0, y: 0, z: 2 }
+      V('A', 0, 2, 0), V('B', 2, 2, 0), V('C', 2, 0, 0), V('D', 0, 0, 0),
+      V('A1', 0, 2, 2), V('B1', 2, 2, 2), V('C1', 2, 0, 2), V('D1', 0, 0, 2)
     ],
     edges: [
-      ['A','B'],['B','C'],['A','A1'],['B','B1'],['C','C1'],['D','D1'],
-      ['A1','B1'],['B1','C1'],['C1','D1'],['D1','A1']
-    ].map(([a, b]) => ({ a, b, type: 'solid' })).concat([
-      { a: 'C', b: 'D', type: 'dashed' }, { a: 'D', b: 'A', type: 'dashed' },
-      { a: 'A', b: 'C', type: 'aux' }
-    ]),
-    faces: [
-      ['A','B','C','D'], ['A1','B1','C1','D1'], ['A','B','B1','A1'],
-      ['B','C','C1','B1'], ['C','D','D1','C1'], ['D','A','A1','D1']
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1'), E('D', 'D1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'D1'), E('D1', 'A1'),
+      E('A', 'C', 'aux')
     ],
-    known_conditions: ['正方体 ABCD-A1B1C1D1', '示例棱长为 2（坐标单位）', 'AC 为底面对角线（橙色辅助线）'],
+    faces: [
+      ['A', 'B', 'C', 'D'], ['A1', 'B1', 'C1', 'D1'], ['A', 'B', 'B1', 'A1'],
+      ['B', 'C', 'C1', 'B1'], ['C', 'D', 'D1', 'C1'], ['D', 'A', 'A1', 'D1']
+    ],
+    known_conditions: ['正方体 ABCD-A1B1C1D1，棱长为 2', 'AC 为底面对角线（橙色辅助线）'],
     notes: '虚线 CD、DA 为被遮挡的底面棱。'
   },
+  cuboid: {
+    solid_type: '长方体',
+    vertices: [
+      V('A', 0, 2, 0), V('B', 3, 2, 0), V('C', 3, 0, 0), V('D', 0, 0, 0),
+      V('A1', 0, 2, 1), V('B1', 3, 2, 1), V('C1', 3, 0, 1), V('D1', 0, 0, 1)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1'), E('D', 'D1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'D1'), E('D1', 'A1'),
+      E('A', 'C1', 'aux')
+    ],
+    faces: [
+      ['A', 'B', 'C', 'D'], ['A1', 'B1', 'C1', 'D1'], ['A', 'B', 'B1', 'A1'],
+      ['B', 'C', 'C1', 'B1'], ['C', 'D', 'D1', 'C1'], ['D', 'A', 'A1', 'D1']
+    ],
+    known_conditions: ['长方体 ABCD-A1B1C1D1', '长 AB=3，宽 BC=2，高 AA1=1', 'AC1 为体对角线（橙色辅助线）'],
+    notes: '虚线 CD、DA 为被遮挡的底面棱。'
+  },
+  triPrism: {
+    solid_type: '正三棱柱',
+    vertices: [
+      V('A', 0, r4(SQRT3), 0), V('B', 2, r4(SQRT3), 0), V('C', 1, 0, 0),
+      V('A1', 0, r4(SQRT3), 2), V('B1', 2, r4(SQRT3), 2), V('C1', 1, 0, 2),
+      V('D', 1, 0, 1)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'D'), E('D', 'C1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'A1'),
+      E('A', 'B1', 'aux'), E('A1', 'D', 'aux'), E('B', 'D', 'aux')
+    ],
+    faces: [
+      ['A', 'B', 'C'], ['A1', 'B1', 'C1'], ['A', 'B', 'B1', 'A1'],
+      ['B', 'C', 'C1', 'B1'], ['C', 'A', 'A1', 'C1']
+    ],
+    known_conditions: ['正三棱柱 ABC-A1B1C1 的所有棱长都为 2', 'D 为 CC1 的中点', '求证：AB1 ⊥ 平面 A1BD'],
+    notes: '虚线 CA 为被遮挡的底面边；橙色 AB1、A1D、BD 为辅助线。'
+  },
+  quadPrism: {
+    solid_type: '直四棱柱',
+    vertices: [
+      V('A', 0, 2, 0), V('B', 3, 2, 0), V('C', 2.4, 0, 0), V('D', 0.4, 0, 0),
+      V('A1', 0, 2, 2.5), V('B1', 3, 2, 2.5), V('C1', 2.4, 0, 2.5), V('D1', 0.4, 0, 2.5)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1'), E('D', 'D1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'D1'), E('D1', 'A1'),
+      E('A', 'C', 'aux')
+    ],
+    faces: [
+      ['A', 'B', 'C', 'D'], ['A1', 'B1', 'C1', 'D1'], ['A', 'B', 'B1', 'A1'],
+      ['B', 'C', 'C1', 'B1'], ['C', 'D', 'D1', 'C1'], ['D', 'A', 'A1', 'D1']
+    ],
+    known_conditions: ['直四棱柱 ABCD-A1B1C1D1，侧棱垂直底面', '底面为梯形，AB∥CD，AB=3，CD=2', '高 AA1=2.5'],
+    notes: '虚线 CD、DA 为被遮挡的底面棱；橙色 AC 为底面对角辅助线。'
+  },
+  hexPrism: hexPrismExample(),
   pyramid: {
     solid_type: '四棱锥',
     vertices: [
-      { label: 'A', x: 0, y: 0, z: 0 }, { label: 'B', x: 2, y: 0, z: 0 },
-      { label: 'C', x: 2, y: 2, z: 0 }, { label: 'D', x: 0, y: 2, z: 0 },
-      { label: 'P', x: 0, y: 0, z: 2 }, { label: 'E', x: 0, y: 1, z: 1 }
+      V('A', r4(-2 * Math.SQRT2), r4(2 * Math.SQRT2), 0),
+      V('B', r4(2 * Math.SQRT2), r4(2 * Math.SQRT2), 0),
+      V('C', r4(2 * Math.SQRT2), 0, 0),
+      V('D', 0, 0, 0),
+      V('P', r4(Math.SQRT2), r4(Math.SQRT2), 1),
+      V('O', r4(Math.SQRT2), r4(Math.SQRT2), 0)
     ],
     edges: [
-      { a: 'A', b: 'B', type: 'solid' }, { a: 'B', b: 'C', type: 'solid' },
-      { a: 'P', b: 'A', type: 'solid' }, { a: 'P', b: 'B', type: 'solid' },
-      { a: 'P', b: 'C', type: 'solid' }, { a: 'P', b: 'D', type: 'solid' },
-      { a: 'C', b: 'D', type: 'dashed' }, { a: 'D', b: 'A', type: 'dashed' },
-      { a: 'A', b: 'C', type: 'aux' }, { a: 'E', b: 'B', type: 'aux' }
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('P', 'A'), E('P', 'B'), E('P', 'C'), E('P', 'D'),
+      E('B', 'D', 'aux'), E('O', 'P', 'aux')
     ],
-    faces: [['A','B','C','D'], ['P','A','B'], ['P','B','C'], ['P','C','D'], ['P','D','A']],
-    known_conditions: ['四棱锥 P-ABCD，底面 ABCD 为正方形', 'PA 垂直底面 ABCD', 'E 为 PD 的中点', '示例坐标：底面边长 2，PA=2'],
-    notes: '橙色 AC、EB 为辅助线；虚线 CD、DA 为被遮挡的底面棱。'
+    faces: [['A', 'B', 'C', 'D'], ['P', 'A', 'B'], ['P', 'B', 'C'], ['P', 'C', 'D'], ['P', 'D', 'A']],
+    known_conditions: [
+      '四棱锥 P-ABCD，底面 ABCD 为直角梯形',
+      'AB∥CD，AB⊥BC，AB=2CD=2BC',
+      'BD=4，PB=PC=PD=√5',
+      'O 为 BD 的中点，求证：OP⊥平面 ABCD'
+    ],
+    notes: '虚线 CD、DA 为被遮挡的底面棱；橙色 BD、OP 为辅助线。'
   },
-  prism: {
-    solid_type: '三棱柱',
+  squarePyramid: {
+    solid_type: '正四棱锥',
     vertices: [
-      { label: 'A', x: 0, y: 0, z: 0 }, { label: 'B', x: 2, y: 0, z: 0 },
-      { label: 'C', x: 0.6, y: 1.6, z: 0 },
-      { label: 'A1', x: 0, y: 0, z: 2 }, { label: 'B1', x: 2, y: 0, z: 2 },
-      { label: 'C1', x: 0.6, y: 1.6, z: 2 }
+      V('A', -1, 1, 0), V('B', 1, 1, 0), V('C', 1, -1, 0), V('D', -1, -1, 0),
+      V('P', 0, 0, 3), V('O', 0, 0, 0)
     ],
     edges: [
-      ['A','B'],['B','C'],['A','A1'],['B','B1'],['C','C1'],
-      ['A1','B1'],['B1','C1'],['C1','A1']
-    ].map(([a, b]) => ({ a, b, type: 'solid' })).concat([
-      { a: 'C', b: 'A', type: 'dashed' }, { a: 'A', b: 'B1', type: 'aux' }
-    ]),
-    faces: [['A','B','C'], ['A1','B1','C1'], ['A','B','B1','A1'], ['B','C','C1','B1'], ['C','A','A1','C1']],
-    known_conditions: ['三棱柱 ABC-A1B1C1', '侧棱 AA1、BB1、CC1 垂直底面（直三棱柱，示例高为 2）'],
-    notes: '虚线 CA 为被遮挡的底面边；橙色 AB1 为侧面对角辅助线。'
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('P', 'A'), E('P', 'B'), E('P', 'C'), E('P', 'D'),
+      E('A', 'C', 'aux'), E('O', 'P', 'aux')
+    ],
+    faces: [['A', 'B', 'C', 'D'], ['P', 'A', 'B'], ['P', 'B', 'C'], ['P', 'C', 'D'], ['P', 'D', 'A']],
+    known_conditions: ['正四棱锥 P-ABCD，底面为正方形，边长为 2', 'O 为底面中心，PO 垂直底面', '高 PO=3'],
+    notes: '虚线 CD、DA 为被遮挡的底面棱；橙色 AC、OP 为辅助线。'
   },
-  cone: coneExample()
+  tetrahedron: {
+    solid_type: '正四面体',
+    vertices: [
+      V('A', -1, r4(1 / SQRT3), 0), V('B', 1, r4(1 / SQRT3), 0),
+      V('C', 0, r4(-2 / SQRT3), 0), V('D', 0, 0, r4(2 * Math.sqrt(2 / 3)))
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C', 'dashed'), E('C', 'A'),
+      E('D', 'A'), E('D', 'B'), E('D', 'C')
+    ],
+    faces: [['A', 'B', 'C'], ['D', 'A', 'B'], ['D', 'B', 'C'], ['D', 'C', 'A']],
+    known_conditions: ['正四面体 ABCD，所有棱长都为 2', '四个面都是全等的等边三角形'],
+    notes: '虚线 BC 为被遮挡的底面边。'
+  },
+  triPyramidPA: {
+    solid_type: '三棱锥',
+    vertices: [
+      V('A', 0, 2, 0), V('B', 2.5, 2, 0), V('C', 2.5, 0, 0),
+      V('P', 0, 2, 2), V('E', 1.25, 1, 1)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'A', 'dashed'),
+      E('P', 'A'), E('P', 'B'), E('P', 'C'),
+      E('E', 'B', 'aux')
+    ],
+    faces: [['A', 'B', 'C'], ['P', 'A', 'B'], ['P', 'B', 'C'], ['P', 'C', 'A']],
+    known_conditions: ['三棱锥 P-ABC，PA 垂直底面 ABC', 'AB⊥BC，AB=2.5，BC=2，PA=2', 'E 为 PC 的中点'],
+    notes: '虚线 CA 为被遮挡的底面边；橙色 EB 为辅助线。'
+  },
+  frustum: {
+    solid_type: '正四棱台',
+    vertices: [
+      V('A', -1.5, 1.5, 0), V('B', 1.5, 1.5, 0), V('C', 1.5, -1.5, 0), V('D', -1.5, -1.5, 0),
+      V('A1', -0.75, 0.75, 2), V('B1', 0.75, 0.75, 2), V('C1', 0.75, -0.75, 2), V('D1', -0.75, -0.75, 2),
+      V('O', 0, 0, 0), V('O1', 0, 0, 2)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1'), E('D', 'D1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'D1'), E('D1', 'A1'),
+      E('O', 'O1', 'aux')
+    ],
+    faces: [
+      ['A', 'B', 'C', 'D'], ['A1', 'B1', 'C1', 'D1'], ['A', 'B', 'B1', 'A1'],
+      ['B', 'C', 'C1', 'B1'], ['C', 'D', 'D1', 'C1'], ['D', 'A', 'A1', 'D1']
+    ],
+    known_conditions: ['正四棱台 ABCD-A1B1C1D1', '下底边长为 3，上底边长为 1.5，高为 2', 'O、O1 为下、上底面中心，OO1 垂直底面'],
+    notes: '虚线 CD、DA 为被遮挡的下底棱。'
+  },
+  cylinder: roundExample('cylinder'),
+  cone: roundExample('cone'),
+  coneFrustum: roundExample('frustum'),
+  sphere: sphereExample(),
+  octahedron: {
+    solid_type: '正八面体',
+    vertices: [
+      V('A', r4(Math.SQRT2), 0, 0), V('B', 0, r4(Math.SQRT2), 0),
+      V('C', r4(-Math.SQRT2), 0, 0), V('D', 0, r4(-Math.SQRT2), 0),
+      V('P', 0, 0, r4(Math.SQRT2)), V('Q', 0, 0, r4(-Math.SQRT2)),
+      V('O', 0, 0, 0)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('P', 'A'), E('P', 'B'), E('P', 'C'), E('P', 'D'),
+      E('Q', 'A'), E('Q', 'B'), E('Q', 'C'), E('Q', 'D'),
+      E('O', 'P', 'aux')
+    ],
+    faces: [
+      ['P', 'A', 'B'], ['P', 'B', 'C'], ['P', 'C', 'D'], ['P', 'D', 'A'],
+      ['Q', 'B', 'A'], ['Q', 'C', 'B'], ['Q', 'D', 'C'], ['Q', 'A', 'D']
+    ],
+    known_conditions: ['正八面体，所有棱长都为 2', 'ABCD 为赤道正方形，P、Q 为上、下顶点', 'O 为中心'],
+    notes: '虚线 CD、DA 为被遮挡的赤道边。'
+  },
+  composite: {
+    solid_type: '组合体',
+    vertices: [
+      V('A', 0, 2, 0), V('B', 2, 2, 0), V('C', 2, 0, 0), V('D', 0, 0, 0),
+      V('A1', 0, 2, 2), V('B1', 2, 2, 2), V('C1', 2, 0, 2), V('D1', 0, 0, 2),
+      V('P', 1, 1, 3.5), V('O', 1, 1, 2)
+    ],
+    edges: [
+      E('A', 'B'), E('B', 'C'), E('C', 'D', 'dashed'), E('D', 'A', 'dashed'),
+      E('A', 'A1'), E('B', 'B1'), E('C', 'C1'), E('D', 'D1'),
+      E('A1', 'B1'), E('B1', 'C1'), E('C1', 'D1'), E('D1', 'A1'),
+      E('P', 'A1'), E('P', 'B1'), E('P', 'C1'), E('P', 'D1'),
+      E('O', 'P', 'aux')
+    ],
+    faces: [
+      ['A', 'B', 'C', 'D'],
+      ['A', 'B', 'B1', 'A1'], ['B', 'C', 'C1', 'B1'],
+      ['C', 'D', 'D1', 'C1'], ['D', 'A', 'A1', 'D1'],
+      ['P', 'A1', 'B1'], ['P', 'B1', 'C1'], ['P', 'C1', 'D1'], ['P', 'D1', 'A1']
+    ],
+    known_conditions: ['组合体：下方为棱长 2 的正方体 ABCD-A1B1C1D1', '上方为正四棱锥 P-A1B1C1D1，高为 1.5', 'O 为正方体上底面中心，PO 垂直该面'],
+    notes: '虚线 CD、DA 为被遮挡的底面棱；正方体顶面与棱锥底面重合，为内部面。'
+  }
 };
+
+/* 示例按钮顺序与名称（高中题库常见图形，点选即载入） */
+const EXAMPLE_ORDER = [
+  ['cube', '正方体'],
+  ['cuboid', '长方体 3×2×1'],
+  ['triPrism', '正三棱柱'],
+  ['quadPrism', '直四棱柱'],
+  ['hexPrism', '正六棱柱'],
+  ['pyramid', '四棱锥（直角梯形底）'],
+  ['squarePyramid', '正四棱锥'],
+  ['tetrahedron', '正四面体'],
+  ['triPyramidPA', '三棱锥 PA⊥底面'],
+  ['frustum', '正四棱台'],
+  ['cylinder', '圆柱'],
+  ['cone', '圆锥'],
+  ['coneFrustum', '圆台'],
+  ['sphere', '球'],
+  ['octahedron', '正八面体'],
+  ['composite', '组合体（正方体+棱锥）']
+];
 
 /* ============ 几何计算（纯函数，便于测试） ============ */
 function dist(p, q) {
@@ -731,11 +1030,18 @@ document.querySelectorAll('#rotateToolbar button[data-rotate]').forEach(btn => {
   document.getElementById(id).addEventListener('change', draw));
 window.addEventListener('resize', draw);
 
-document.querySelectorAll('[data-example]').forEach(btn => {
+const exampleGrid = document.getElementById('exampleGrid');
+EXAMPLE_ORDER.forEach(([key, name]) => {
+  const btn = document.createElement('button');
+  btn.className = 'ghost';
+  btn.dataset.example = key;
+  btn.textContent = name;
   btn.addEventListener('click', () => {
-    setModel(EXAMPLES[btn.dataset.example]);
-    showMsg('ok', '已载入示例：' + EXAMPLES[btn.dataset.example].solid_type + '，拖动模型试试旋转。');
+    exampleGrid.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+    setModel(EXAMPLES[key]);
+    showMsg('ok', '已载入示例：' + name + '，点方向按钮或拖动模型试试旋转。');
   });
+  exampleGrid.appendChild(btn);
 });
 
 /* ============ 上传与识别 ============ */
@@ -751,25 +1057,66 @@ function showMsg(kind, text) {
   el.textContent = text;
 }
 
-function handleFile(file) {
+/* 上传前压缩：最长边 1280px、JPEG 0.85，手机原图几 MB 压到几百 KB，
+   上传和模型处理都快很多，也少超时。压缩失败则用原图。 */
+function compressImage(file) {
+  return new Promise(resolve => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const MAX_EDGE = 1280;
+        const scale = Math.min(1, MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+        const w = Math.max(1, Math.round(img.naturalWidth * scale));
+        const h = Math.max(1, Math.round(img.naturalHeight * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        const c = canvas.getContext('2d');
+        c.fillStyle = '#ffffff'; // JPEG 无透明，白底防黑底
+        c.fillRect(0, 0, w, h);
+        c.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      } catch (e) {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+
+async function handleFile(file) {
   if (!file) return;
   if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
     showMsg('err', '请选择 PNG / JPG / WebP / GIF 图片。');
     return;
   }
-  if (file.size > 8 * 1024 * 1024) {
-    showMsg('err', '图片超过 8MB，请压缩或截图后再上传。');
+  if (file.size > 20 * 1024 * 1024) {
+    showMsg('err', '图片超过 20MB，请截图或压缩后再上传。');
     return;
   }
-  const reader = new FileReader();
-  reader.onload = () => {
-    imageDataUrl = reader.result;
-    preview.src = imageDataUrl;
-    preview.style.display = 'block';
-    recognizeBtn.disabled = false;
-    showMsg('ok', '图片已就绪，点「识别生成 3D 模型」。');
-  };
-  reader.readAsDataURL(file);
+  showMsg('ok', '正在处理图片…');
+  let dataUrl = file.type === 'image/gif' ? null : await compressImage(file);
+  if (!dataUrl) {
+    if (file.size > 8 * 1024 * 1024) {
+      showMsg('err', '图片超过 8MB 且压缩失败，请截图后再上传。');
+      return;
+    }
+    dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    }).catch(() => null);
+    if (!dataUrl) { showMsg('err', '图片读取失败，请换一张重试。'); return; }
+  }
+  imageDataUrl = dataUrl;
+  preview.src = imageDataUrl;
+  preview.style.display = 'block';
+  recognizeBtn.disabled = false;
+  showMsg('ok', '图片已就绪，点「识别生成 3D 模型」。');
 }
 
 dropZone.addEventListener('click', () => fileInput.click());
@@ -786,28 +1133,56 @@ window.addEventListener('paste', e => {
   if (item) handleFile(item.getAsFile());
 });
 
+let recognizing = false;
 recognizeBtn.addEventListener('click', async () => {
-  if (!imageDataUrl) return;
+  if (!imageDataUrl || recognizing) return;
+  recognizing = true;
   recognizeBtn.disabled = true;
-  recognizeBtn.textContent = '识别中，请稍等…';
+  const startedAt = Date.now();
+  const progress = () => {
+    const sec = Math.round((Date.now() - startedAt) / 1000);
+    recognizeBtn.textContent = '识别中…已等待 ' + sec + ' 秒';
+    if (sec >= 10) {
+      showMsg('ok', '识别中，已等待 ' + sec + ' 秒。免费模型高峰期可能要一分钟左右，服务器会自动重试，请不要重复点击或刷新页面。');
+    }
+  };
+  progress();
+  const progressTimer = setInterval(progress, 1000);
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutTimer = setTimeout(() => { if (controller) controller.abort(); }, 90000);
   try {
     const resp = await fetch('/api/recognize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: imageDataUrl })
+      body: JSON.stringify({ image: imageDataUrl }),
+      signal: controller ? controller.signal : undefined
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok || !data.ok) {
+      const byCode = {
+        RATE_LIMITED: '免费识图模型当前访问量过大，服务器已自动重试仍忙。请等一分钟再点一次识别。',
+        TIMEOUT: '识别超时：模型响应太慢，服务器已自动重试。请稍后再试，或把图片裁小、拍清晰一点再上传。',
+        UPSTREAM: '识图服务暂时异常，服务器已自动重试。请稍后再试。',
+        DAILY_LIMIT: data.message,
+        AI_NOT_CONFIGURED: data.message
+      };
       showMsg(data.code === 'AI_NOT_CONFIGURED' ? 'warn' : 'err',
-        data.message || '识别失败，请换一张更清晰的图重试。');
+        byCode[data.code] || data.message || '识别失败，请换一张更清晰的图重试。');
       return;
     }
     setModel(data.model);
     showMsg('ok', '识别完成：' + (data.model.solid_type || '立体图形') +
       '。请对照原图核对顶点与虚线，今天还剩 ' + data.remaining_today + ' 次免费识别。');
   } catch (e) {
-    showMsg('err', '网络请求失败，请检查连接后重试。');
+    if (e && (e.name === 'AbortError' || e.name === 'TimeoutError')) {
+      showMsg('err', '识别超时（已等待 90 秒）：免费模型当前太忙。请等一分钟再试，或把图片裁小一点再上传。');
+    } else {
+      showMsg('err', '连不上识别服务：请检查网络后重试；如果网络正常，可能是服务正忙，等一分钟再点一次。');
+    }
   } finally {
+    clearInterval(progressTimer);
+    clearTimeout(timeoutTimer);
+    recognizing = false;
     recognizeBtn.disabled = false;
     recognizeBtn.textContent = '识别生成 3D 模型';
   }
@@ -1295,6 +1670,8 @@ fetch('/api/status').then(r => r.json()).then(s => {
   }
 }).catch(() => {});
 setModel(EXAMPLES.pyramid);
+document.querySelectorAll('#exampleGrid button').forEach(b =>
+  b.classList.toggle('active', b.dataset.example === 'pyramid'));
 </script>
 </body>
 </html>
